@@ -19,20 +19,7 @@ type JoinedInfo = {
   pseudo: string;
   consent: boolean;
   groupQuestions: GroupQuestion[];
-  returning?: ResumeData;
-};
-
-type RankingEntry = {
-  rank: number;
-  pseudo: string;
-  score: number;
-};
-
-type ResumeData = {
-  score: number;
-  rank: number | null;
-  leaderboard: RankingEntry[];
-  totalParticipants: number;
+  returning?: boolean;
 };
 
 type GroupQuestion = {
@@ -172,6 +159,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
         groupCode: string;
         groupName: string;
         groupQuestions?: GroupQuestion[];
+        isReturning?: boolean;
       }>("/api/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -183,6 +171,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
         pseudo,
         consent,
         groupQuestions: result.groupQuestions || [],
+        returning: result.isReturning,
       });
     } catch (caught) {
       if (mode === "join" && caught instanceof ApiError && caught.status === 409) {
@@ -190,10 +179,6 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
           const result = await apiRequest<{
             groupCode: string;
             groupName: string;
-            score: number;
-            rank: number | null;
-            leaderboard: RankingEntry[];
-            totalParticipants: number;
           }>("/api/resume", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -205,12 +190,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
             pseudo,
             consent,
             groupQuestions: [],
-            returning: {
-              score: result.score,
-              rank: result.rank,
-              leaderboard: result.leaderboard,
-              totalParticipants: result.totalParticipants,
-            },
+            returning: true,
           });
           return;
         } catch (resumeError) {
@@ -595,72 +575,8 @@ function Final({
   );
 }
 
-function ReturningFinal({
-  joined,
-  returning,
-  onGallery,
-  onRestart,
-}: {
-  joined: JoinedInfo;
-  returning: ResumeData;
-  onGallery: () => void;
-  onRestart: () => void;
-}) {
-  const topEntries = returning.leaderboard.slice(0, 10);
-  const ownEntry = returning.rank && returning.rank > 10
-    ? returning.leaderboard[returning.rank - 1]
-    : null;
-  const displayedEntries = ownEntry ? [...topEntries, ownEntry] : topEntries;
-
-  return (
-    <main className="final-page">
-      <header className="story-nav">
-        <span>{joined.groupName}</span>
-        <span>TA PARTIE</span>
-      </header>
-      <section className="final-layout">
-        <div className="final-copy">
-          <p className="edition-note">BON RETOUR</p>
-          <h1>Tu as déjà<br />joué cette partie.</h1>
-          <p>Ton score et ton classement sont conservés. Le quiz ne sera pas rejoué.</p>
-          <div className="final-score">
-            <span>TON SCORE</span>
-            <strong>{returning.score}</strong>
-          </div>
-          <p className="returning-rank">
-            {returning.rank ? `RANG ${returning.rank}` : "Pas encore classé"}
-          </p>
-        </div>
-        <div className="final-card returning-card">
-          <div>
-            <p className="edition-note">CLASSEMENT DU GROUPE</p>
-            <h2>{returning.totalParticipants} participant{ returning.totalParticipants === 1 ? "" : "s"}</h2>
-          </div>
-          {displayedEntries.length > 0 ? (
-            <ol className="returning-ranking">
-              {displayedEntries.map(entry => (
-                <li className={entry.pseudo === joined.pseudo ? "current-player" : ""} key={entry.pseudo}>
-                  <span>#{entry.rank} · {entry.pseudo}</span>
-                  <strong>{entry.score} pts</strong>
-                </li>
-              ))}
-            </ol>
-          ) : (
-            <p className="muted-copy">Aucun score enregistré pour le moment.</p>
-          )}
-          <div className="final-navigation">
-            <button className="primary-btn" type="button" onClick={onGallery}>Voir la galerie</button>
-            <button className="outline-btn" type="button" onClick={onRestart}>Revenir au début ↗</button>
-          </div>
-        </div>
-      </section>
-      <footer className="story-footer"><span>03</span><span>RÉSULTATS</span></footer>
-    </main>
-  );
-}
-
 function App() {
-  const [screen, setScreen] = useState<"home" | "quiz" | "final" | "returning" | "gallery" | "leaderboard">("home");
+  const [screen, setScreen] = useState<"home" | "quiz" | "final" | "gallery" | "leaderboard">("home");
   const [joined, setJoined] = useState<JoinedInfo | null>(null);
   const [score, setScore] = useState(0);
   const [questionQueue, setQuestionQueue] = useState<Question[]>([]);
@@ -728,8 +644,7 @@ function App() {
       onJoined={info => {
         setJoined(info);
         if (info.returning) {
-          setScore(info.returning.score);
-          setScreen("returning");
+          setScreen("leaderboard");
         } else {
           setQuestionQueue(createRandomQuestionQueue(info.groupQuestions));
           setScreen("quiz");
@@ -753,13 +668,6 @@ function App() {
       onRestart={restart}
       onGallery={() => setScreen("gallery")}
       onLeaderboard={() => setScreen("leaderboard")}
-    />;
-  } else if (screen === "returning" && joined?.returning) {
-    page = <ReturningFinal
-      joined={joined}
-      returning={joined.returning}
-      onRestart={restart}
-      onGallery={() => setScreen("gallery")}
     />;
   } else if (screen === "gallery" && joined) {
     page = <Gallery

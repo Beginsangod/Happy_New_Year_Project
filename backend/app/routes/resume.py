@@ -1,6 +1,7 @@
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.group_ranking import build_group_ranking
 from app.redis_client import redis
 
 
@@ -57,25 +58,9 @@ def resume_group(payload: ResumeRequest):
     if isinstance(group_name, bytes):
         group_name = group_name.decode()
 
-    leaderboard = []
-    rank = None
-    for position, (member, member_score) in enumerate(scores_raw, start=1):
-        if isinstance(member, bytes):
-            member = member.decode()
-        leaderboard.append({
-            "rank": position,
-            "pseudo": member,
-            "score": int(member_score),
-        })
-        if member == payload.pseudo:
-            rank = position
-
     return ResumeResponse(
         groupCode=code,
         groupName=group_name or "",
         pseudo=payload.pseudo,
-        score=int(float(score_raw or 0)),
-        rank=rank,
-        leaderboard=leaderboard,
-        totalParticipants=len(leaderboard),
+        **build_group_ranking(payload.pseudo, score_raw, scores_raw),
     )

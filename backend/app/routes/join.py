@@ -22,6 +22,7 @@ class JoinResponse(BaseModel):
     members: list[str]
     isNewGroup: bool
     groupQuestions: list[dict[str, str]]
+    isReturning: bool = False
 
 # ---------- Helpers ----------
 
@@ -56,7 +57,14 @@ def join_group(payload: JoinRequest):
 
         # Vérifier si le pseudo est déjà pris
         if payload.pseudo in members:
-            raise HTTPException(status_code=409, detail="Pseudo déjà utilisé dans ce groupe")
+            return JoinResponse(
+                groupCode=code,
+                groupName=group.get("name", ""),
+                members=members,
+                isNewGroup=False,
+                groupQuestions=[],
+                isReturning=True,
+            )
 
         # Ajouter le membre
         members.append(payload.pseudo)
