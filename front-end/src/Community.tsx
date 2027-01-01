@@ -80,14 +80,12 @@ function resultName(result: string) {
 function ReviewForm({
   groupCode,
   pseudo,
-  imageId,
   reviewCount,
   onAdded,
   onCancel,
 }: {
   groupCode: string;
   pseudo: string;
-  imageId: string;
   reviewCount: number;
   onAdded: (review: ReviewEntry) => void;
   onCancel: () => void;
@@ -104,14 +102,14 @@ function ReviewForm({
       const result = await apiRequest<{ reviewId: string; createdAt: string }>("/api/review", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ groupCode, pseudo, review: text, imageId }),
+        body: JSON.stringify({ groupCode, pseudo, review: text }),
       });
       onAdded({
         reviewId: result.reviewId,
         createdAt: result.createdAt,
         pseudo,
         review: text,
-        imageId,
+        imageId: "",
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Impossible d’envoyer cet avis.");
@@ -124,7 +122,7 @@ function ReviewForm({
     <form className="review-form" onSubmit={submit}>
       <div className="review-form-heading">
         <div>
-          <p className="question-kicker">{imageId ? "AVIS SUR CETTE PHOTO" : "MOT DU GROUPE"}</p>
+          <p className="question-kicker">MOT DU GROUPE</p>
           <span>Avis déposés : {reviewCount}/5</span>
         </div>
         <button className="review-cancel" type="button" onClick={onCancel} aria-label="Fermer le formulaire">×</button>
@@ -152,16 +150,10 @@ function ReviewForm({
 
 function PhotoBubble({
   image,
-  reviews,
   index,
-  reviewLimitReached,
-  onReview,
 }: {
   image: GalleryImage;
-  reviews: ReviewEntry[];
   index: number;
-  reviewLimitReached: boolean;
-  onReview: (imageId: string) => void;
 }) {
   const [imageFailed, setImageFailed] = useState(!image.url);
   return (
@@ -192,19 +184,6 @@ function PhotoBubble({
         <time dateTime={image.createdAt}>{formatDate(image.createdAt)}</time>
         {image.challengeDetail && <p className="gallery-detail">{image.challengeDetail}</p>}
       </div>
-      {reviews.length > 0 && (
-        <div className="image-reviews">
-          {reviews.map(review => (
-            <blockquote key={review.reviewId}>
-              <p>“{review.review}”</p>
-              <cite>{review.pseudo}</cite>
-            </blockquote>
-          ))}
-        </div>
-      )}
-      <button className="outline-btn" type="button" onClick={() => onReview(image.imageId)} disabled={reviewLimitReached}>
-        {reviewLimitReached ? "Limite de 5 avis atteinte" : "Donner mon avis"}
-      </button>
     </article>
   );
 }
@@ -219,7 +198,6 @@ export function Gallery({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
-  const [reviewImageId, setReviewImageId] = useState<string | null>(null);
   const [reviewFormOpen, setReviewFormOpen] = useState(false);
   const reviewCount = gallery?.reviews.filter(review => review.pseudo === pseudo).length || 0;
 
@@ -275,8 +253,7 @@ export function Gallery({
     };
   }, [fetchGallery]);
 
-  function openReview(imageId: string | null = null) {
-    setReviewImageId(imageId);
+  function openReview() {
     setReviewFormOpen(true);
   }
 
@@ -341,9 +318,6 @@ export function Gallery({
                     key={`${image.imageId}-${image.url}`}
                     image={image}
                     index={index}
-                    reviewLimitReached={reviewCount >= 5}
-                    reviews={gallery.reviews.filter(review => review.imageId === image.imageId)}
-                    onReview={openReview}
                   />
                 ))}
               </div>
@@ -360,10 +334,9 @@ export function Gallery({
             )}
             {reviewFormOpen && (
               <ReviewForm
-                key={reviewImageId || "general"}
+                key="general"
                 groupCode={groupCode}
                 pseudo={pseudo}
-                imageId={reviewImageId || ""}
                 reviewCount={reviewCount}
                 onAdded={addReview}
                 onCancel={() => setReviewFormOpen(false)}
@@ -395,6 +368,100 @@ export function Gallery({
         )}
       </section>
       <footer className="story-footer"><span>04</span><span>GALERIE</span></footer>
+    </main>
+  );
+}
+
+type AdminStats = {
+  totalUsers: number;
+  totalGroups: number;
+  totalReviews: number;
+  reviews: Array<ReviewEntry & { groupCode: string; groupName: string }>;
+};
+
+export function AdminPage() {
+  const [token, setToken] = useState("");
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function loadStats(event: FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const result = await apiRequest<AdminStats>("/api/admin/stats", {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setStats(result);
+    } catch (caught) {
+      setStats(null);
+      setError(caught instanceof Error ? caught.message : "Impossible de charger le tableau de bord.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <main className="community-page admin-page">
+      <header className="story-nav"><span>MEMORY CLUB · ADMIN</span></header>
+      <section className="community-content">
+        <div className="community-heading">
+          <div>
+            <p className="edition-note">ESPACE PRIVÉ</p>
+            <h1>Vue<br />d’ensemble.</h1>
+          </div>
+        </div>
+        <form className="admin-access-form" onSubmit={loadStats}>
+          <label>
+            <span>Secret administrateur</span>
+            <input
+              type="password"
+              value={token}
+              onChange={event => setToken(event.target.value)}
+              autoComplete="current-password"
+              required
+            />
+          </label>
+          <button className="primary-btn" type="submit" disabled={loading}>
+            {loading ? "Chargement…" : "Ouvrir le tableau"}
+          </button>
+          {stats && <button className="outline-btn" type="button" onClick={() => setStats(null)}>Verrouiller</button>}
+        </form>
+        {error && <div className="community-error" role="alert"><p>{error}</p></div>}
+        {stats && (
+          <>
+            <div className="admin-stat-grid">
+              <article className="admin-stat"><span>UTILISATEURS UNIQUES</span><strong>{stats.totalUsers}</strong></article>
+              <article className="admin-stat"><span>GROUPES</span><strong>{stats.totalGroups}</strong></article>
+              <article className="admin-stat"><span>AVIS</span><strong>{stats.totalReviews}</strong></article>
+            </div>
+            <section className="admin-reviews">
+              <div className="general-reviews-heading">
+                <div>
+                  <p className="question-kicker">RETOURS DE LA COMMUNAUTÉ</p>
+                  <h2>Les avis déposés.</h2>
+                </div>
+              </div>
+              {stats.reviews.length ? (
+                <div className="admin-review-list">
+                  {stats.reviews.map(review => (
+                    <article className="admin-review" key={`${review.groupCode}-${review.reviewId}`}>
+                      <p>“{review.review}”</p>
+                      <div>
+                        <strong>{review.pseudo}</strong>
+                        <span>{review.groupName} · {review.groupCode}{review.imageId ? " · avis photo archivé" : ""}</span>
+                        <time dateTime={review.createdAt}>{formatDate(review.createdAt)}</time>
+                      </div>
+                    </article>
+                  ))}
+                </div>
+              ) : <p className="muted-copy">Aucun avis pour le moment.</p>}
+            </section>
+          </>
+        )}
+      </section>
+      <footer className="story-footer"><span>ADMIN</span><span>TABLEAU DE BORD</span></footer>
     </main>
   );
 }

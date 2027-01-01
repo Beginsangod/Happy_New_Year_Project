@@ -57,6 +57,7 @@ def join_group(payload: JoinRequest):
 
         # Vérifier si le pseudo est déjà pris
         if payload.pseudo in members:
+            redis.sadd(f"user:{payload.pseudo}:groups", code)
             return JoinResponse(
                 groupCode=code,
                 groupName=group.get("name", ""),
@@ -71,6 +72,7 @@ def join_group(payload: JoinRequest):
         pipeline = redis.pipeline()
         pipeline.hset(f"group:{code}", "members", ",".join(members))
         pipeline.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+        pipeline.sadd(f"user:{payload.pseudo}:groups", code)
         pipeline.exec()
 
         return JoinResponse(
@@ -99,6 +101,7 @@ def join_group(payload: JoinRequest):
         "members": payload.pseudo,
     })
     pipeline.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+    pipeline.sadd(f"user:{payload.pseudo}:groups", code)
     pipeline.exec()
 
     return JoinResponse(

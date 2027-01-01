@@ -68,7 +68,10 @@ def get_gallery(
                 logger.exception("Could not sign one or more gallery image URLs")
 
     images.sort(key=lambda item: item.get("createdAt", ""), reverse=True)
-    reviews = [json.loads(raw) for raw in reviews_raw]
+    reviews = [
+        review for review in (json.loads(raw) for raw in reviews_raw)
+        if not review.get("imageId")
+    ]
     friend_questions = normalize_group_questions(questions_raw, legacy_question_raw)
     friend_question = friend_questions[-1] if friend_questions else None
 

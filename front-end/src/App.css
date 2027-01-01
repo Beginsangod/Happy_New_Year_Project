@@ -245,27 +245,55 @@
   }
 }
 
-.mode-switch {
+.user-groups-list {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  border: 1px solid var(--line);
+  gap: 10px;
 }
 
-.mode-switch button {
-  min-height: 48px;
+.user-group-option {
+  display: flex;
+  min-height: 64px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  background: rgba(241, 237, 223, 0.035);
+  color: var(--paper);
+  text-align: left;
+}
+
+.user-group-option:disabled {
+  opacity: 0.55;
+}
+
+.user-group-option > span:first-child {
+  display: grid;
+  gap: 5px;
+}
+
+.user-group-option small,
+.user-group-code {
+  color: rgba(241, 237, 223, 0.5);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+
+.user-group-code {
+  color: var(--acid);
+  font-weight: 900;
+}
+
+.user-group-create {
+  width: 100%;
+}
+
+.text-back-btn {
+  min-height: 40px;
   border: 0;
   background: transparent;
   color: rgba(241, 237, 223, 0.62);
   font-size: 12px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  text-align: center;
-}
-
-.mode-switch button.active {
-  background: var(--paper);
-  color: var(--ink);
 }
 
 .join-form label,
@@ -996,38 +1024,6 @@
   line-height: 1.4;
 }
 
-.image-reviews {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0;
-}
-
-.image-reviews blockquote {
-  margin: 0;
-  padding: 10px 12px;
-  border-left: 2px solid var(--acid);
-  background: rgba(223, 239, 74, 0.06);
-  text-align: left;
-}
-
-.image-reviews p {
-  margin: 0 0 6px;
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-.image-reviews cite {
-  color: var(--acid);
-  font-size: 10px;
-  font-style: normal;
-  font-weight: 800;
-}
-
-.gallery-photo > .outline-btn {
-  width: 100%;
-  margin-top: 16px;
-}
-
 .gallery-empty {
   padding: 64px 20px;
   border: 1px dashed var(--line);
@@ -1197,6 +1193,109 @@
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
+}
+
+.admin-access-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: 12px;
+  margin-bottom: 36px;
+}
+
+.admin-access-form label {
+  display: grid;
+  gap: 8px;
+  color: rgba(241, 237, 223, 0.74);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.admin-access-form input {
+  width: 100%;
+  min-height: 52px;
+  border: 1px solid var(--line);
+  outline: none;
+  background: #171815;
+  color: var(--paper);
+  padding: 0 14px;
+}
+
+.admin-access-form input:focus {
+  border-color: var(--acid);
+}
+
+.admin-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin: 0 0 56px;
+}
+
+.admin-stat {
+  display: grid;
+  gap: 14px;
+  min-height: 132px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  background: rgba(241, 237, 223, 0.025);
+}
+
+.admin-stat span {
+  color: rgba(241, 237, 223, 0.5);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+}
+
+.admin-stat strong {
+  color: var(--acid);
+  font-size: clamp(36px, 6vw, 58px);
+  line-height: 1;
+}
+
+.admin-reviews {
+  padding-top: 32px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-review-list {
+  display: grid;
+  gap: 12px;
+}
+
+.admin-review {
+  padding: 18px;
+  border: 1px solid var(--line);
+  background: rgba(241, 237, 223, 0.025);
+}
+
+.admin-review > p {
+  margin: 0 0 16px;
+  font-size: 16px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.admin-review > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  color: rgba(241, 237, 223, 0.5);
+  font-size: 11px;
+}
+
+.admin-review strong {
+  color: var(--acid);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.admin-review time {
+  margin-left: auto;
 }
 
 .leaderboard-tools {
@@ -1421,6 +1520,15 @@
   .general-reviews-heading {
     align-items: flex-start;
     flex-direction: column;
+  }
+
+  .admin-access-form,
+  .admin-stat-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .admin-stat {
+    min-height: 100px;
   }
 
   .community-error {

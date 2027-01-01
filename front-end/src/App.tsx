@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./App.css";
 import { ChallengeCapture, type ChallengeId } from "./Challenges";
 import { ApiError, apiRequest } from "./api";
-import { Gallery, Leaderboard } from "./Community";
+import { AdminPage, Gallery, Leaderboard } from "./Community";
 import questionsData from "./data/questions.json";
 
 const MUSIC_SRC = new URL(
@@ -139,22 +139,16 @@ function TypingTitle() {
 
 function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void; onClose: () => void }) {
   const refCode = new URLSearchParams(window.location.search).get("ref")?.toUpperCase() || "";
-  const [mode, setMode] = useState<"create" | "join">(refCode ? "join" : "create");
+  const [phase, setPhase] = useState<"identify" | "choose" | "create">("identify");
   const [pseudo, setPseudo] = useState("");
   const [groupName, setGroupName] = useState("");
-  const [groupCode, setGroupCode] = useState(refCode);
+  const [groups, setGroups] = useState<Array<{ groupCode: string; groupName: string; memberCount: number }>>([]);
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  async function onSubmit(event: FormEvent) {
-    event.preventDefault();
-    setLoading(true);
-    setError("");
+  async function joinGroup(groupCode: string) {
     try {
-      const payload = mode === "create"
-        ? { pseudo, groupName, groupCode: null, consent }
-        : { pseudo, groupName: null, groupCode, consent };
       const result = await apiRequest<{
         groupCode: string;
         groupName: string;
@@ -163,7 +157,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
       }>("/api/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
+        body: JSON.stringify({ pseudo, groupName: null, groupCode, consent }),
       });
       onJoined({
         groupCode: result.groupCode,
@@ -174,7 +168,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
         returning: result.isReturning,
       });
     } catch (caught) {
-      if (mode === "join" && caught instanceof ApiError && caught.status === 409) {
+      if (caught instanceof ApiError && caught.status === 409) {
         try {
           const result = await apiRequest<{
             groupCode: string;
@@ -195,13 +189,62 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
           return;
         } catch (resumeError) {
           setError(resumeError instanceof Error ? resumeError.message : "Impossible de retrouver cette partie.");
+        }
+      } else {
+        setError(caught instanceof Error ? caught.message : "Impossible de rejoindre le groupe");
+      }
+    }
+  }
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      if (phase === "identify") {
+        if (refCode) {
+          await joinGroup(refCode);
           return;
         }
+        const result = await apiRequest<{
+          groups: Array<{ groupCode: string; groupName: string; memberCount: number }>;
+        }>("/api/user-groups", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pseudo }),
+        });
+        setGroups(result.groups);
+        setPhase("choose");
+      } else if (phase === "create") {
+        const result = await apiRequest<{
+          groupCode: string;
+          groupName: string;
+          groupQuestions?: GroupQuestion[];
+        }>("/api/join", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pseudo, groupName, groupCode: null, consent }),
+        });
+        onJoined({
+          groupCode: result.groupCode,
+          groupName: result.groupName,
+          pseudo,
+          consent,
+          groupQuestions: result.groupQuestions || [],
+        });
       }
-      setError(caught instanceof Error ? caught.message : "Impossible de rejoindre le groupe");
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Une erreur est survenue.");
     } finally {
       setLoading(false);
     }
+  }
+
+  async function selectGroup(groupCode: string) {
+    setLoading(true);
+    setError("");
+    await joinGroup(groupCode);
+    setLoading(false);
   }
 
   return (
@@ -209,35 +252,59 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
       <button className="modal-close" type="button" onClick={onClose} aria-label="Fermer">×</button>
       <div className="join-heading">
         <p>MEMORY CLUB / 2027</p>
-        <h2 id="join-title">Entre dans la soirée</h2>
+        <h2 id="join-title">{phase === "identify" ? "Entre dans la soirée" : phase === "create" ? "Créer un groupe" : "Tes groupes"}</h2>
       </div>
-      <div className="mode-switch" aria-label="Mode du groupe">
-        <button type="button" className={mode === "create" ? "active" : ""} onClick={() => setMode("create")}>Créer un groupe</button>
-        <button type="button" className={mode === "join" ? "active" : ""} onClick={() => setMode("join")}>Rejoindre</button>
-      </div>
-      <label>
-        <span>Ton pseudo</span>
-        <input value={pseudo} onChange={event => setPseudo(event.target.value)} minLength={2} maxLength={20} required placeholder="Ex. Begin" />
-      </label>
-      {mode === "create" ? (
-        <label>
-          <span>Nom du groupe</span>
-          <input value={groupName} onChange={event => setGroupName(event.target.value)} minLength={2} maxLength={30} required placeholder="Les amis" />
-        </label>
+      {phase === "identify" ? (
+        <>
+          <label>
+            <span>Ton pseudo</span>
+            <input value={pseudo} onChange={event => setPseudo(event.target.value)} minLength={2} maxLength={20} required placeholder="Ex. Begin" autoComplete="nickname" />
+          </label>
+          {refCode && (
+            <label className="consent-label">
+              <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+              <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
+            </label>
+          )}
+        </>
       ) : (
-        <label>
-          <span>Code du groupe</span>
-          <input value={groupCode} onChange={event => setGroupCode(event.target.value.toUpperCase())} minLength={6} maxLength={6} required placeholder="A3F9K2" />
-        </label>
+        <>
+          {phase === "choose" && (
+            <div className="user-groups-list" aria-label="Groupes associés à ce pseudo">
+              {groups.length ? groups.map(group => (
+                <button
+                  className="user-group-option"
+                  key={group.groupCode}
+                  type="button"
+                  disabled={loading}
+                  onClick={() => void selectGroup(group.groupCode)}
+                >
+                  <span><strong>{group.groupName}</strong><small>{group.memberCount} membres</small></span>
+                  <span className="user-group-code">{group.groupCode}</span>
+                </button>
+              )) : <p className="muted-copy">Aucun groupe associé à ce pseudo pour le moment.</p>}
+              <button className="outline-btn user-group-create" type="button" onClick={() => setPhase("create")}>Créer un nouveau groupe</button>
+            </div>
+          )}
+          {phase === "create" && (
+            <label>
+              <span>Nom du groupe</span>
+              <input value={groupName} onChange={event => setGroupName(event.target.value)} minLength={2} maxLength={30} required placeholder="Les amis" />
+            </label>
+          )}
+          <label className="consent-label">
+            <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+            <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
+          </label>
+        </>
       )}
-      <label className="consent-label">
-        <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
-        <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
-      </label>
       {error && <p className="form-error" role="alert">{error}</p>}
-      <button className="primary-btn" type="submit" disabled={loading}>
-        {loading ? "Chargement..." : mode === "create" ? "Créer la soirée" : "Rejoindre la soirée"}
-      </button>
+      {phase !== "choose" && (
+        <button className="primary-btn" type="submit" disabled={loading}>
+          {loading ? "Chargement..." : phase === "create" ? "Créer la soirée" : refCode ? "Rejoindre la soirée" : "Continuer"}
+        </button>
+      )}
+      {phase === "create" && <button className="text-back-btn" type="button" onClick={() => setPhase("choose")}>Retour aux groupes</button>}
     </form>
   );
 }
@@ -684,6 +751,10 @@ function App() {
       onGallery={() => setScreen("gallery")}
     />;
   }
+  const isAdminPage = window.location.pathname.replace(/\/+$/, "") === "/admin"
+    || new URLSearchParams(window.location.search).get("admin") === "1";
+  if (isAdminPage) return <AdminPage />;
+
   return (
     <div className="app-shell">
       <audio ref={musicRef} src={MUSIC_SRC} preload="none" />
