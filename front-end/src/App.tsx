@@ -4,10 +4,7 @@ import { ChallengeCapture, type ChallengeId } from "./Challenges";
 import questionsData from "./data/questions.json";
 
 const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://127.0.0.1:8000"
-    : "http://0.0.0.0:8000")
+  import.meta.env.VITE_API_URL 
 ).replace(/\/$/, "");
 
 type JoinedInfo = {
