@@ -11,7 +11,7 @@ from app.redis_client import redis
 
 
 router = APIRouter()
-BUCKET = "game-photos"
+BUCKET = "quiz"
 
 
 def get_supabase():
