@@ -7,11 +7,8 @@ import {
 } from "@mediapipe/tasks-vision";
 
 const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://127.0.0.1:8000"
-    : "")
-).replace(/\/$/, "");
+  import.meta.env.VITE_API_URL
+);
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
 const MODELS = {
   pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
