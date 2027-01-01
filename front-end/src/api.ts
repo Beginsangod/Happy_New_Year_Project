@@ -8,26 +8,45 @@ export async function apiRequest<T>(
   path: string,
   options?: RequestInit,
   timeoutMs = 15000,
+  retrySafe = false,
 ): Promise<T> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      ...options,
-      signal: controller.signal,
-    });
-  } catch (caught) {
-    if (caught instanceof DOMException && caught.name === "AbortError") {
-      throw new Error("Le backend met trop longtemps à répondre.", { cause: caught });
+  const method = (options?.method || "GET").toUpperCase();
+  const retries = ["GET", "HEAD", "OPTIONS"].includes(method) || retrySafe ? 2 : 0;
+
+  for (let attempt = 0; ; attempt += 1) {
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    let response: Response;
+    try {
+      response = await fetch(`${API_URL}${path}`, {
+        ...options,
+        signal: controller.signal,
+      });
+    } catch (caught) {
+      if (attempt < retries && window.navigator.onLine) {
+        await new Promise(resolve => window.setTimeout(resolve, 400 * (attempt + 1)));
+        continue;
+      }
+      if (!window.navigator.onLine) {
+        throw new Error("Tu sembles hors ligne. Vérifie ta connexion puis réessaie.", { cause: caught });
+      }
+      if (caught instanceof DOMException && caught.name === "AbortError") {
+        throw new Error("Le serveur met trop longtemps à répondre. Réessaie quand la connexion sera meilleure.", { cause: caught });
+      }
+      throw new Error("Connexion instable au serveur. Réessaie dans quelques instants.", { cause: caught });
+    } finally {
+      window.clearTimeout(timeout);
     }
-    throw new Error("Impossible de joindre le backend. Vérifie qu’il est lancé sur le port 8000.", { cause: caught });
-  } finally {
-    window.clearTimeout(timeout);
+
+    if ([408, 425, 429, 500, 502, 503, 504].includes(response.status) && attempt < retries) {
+      await response.body?.cancel();
+      await new Promise(resolve => window.setTimeout(resolve, 400 * (attempt + 1)));
+      continue;
+    }
+    if (!response.ok) {
+      const body = await response.json().catch(() => null);
+      throw new Error(body?.detail || "Une erreur est survenue");
+    }
+    return response.json();
   }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail || "Une erreur est survenue");
-  }
-  return response.json();
 }

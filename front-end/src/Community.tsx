@@ -28,6 +28,9 @@ type GalleryImage = {
 type GalleryData = {
   groupName: string;
   images: GalleryImage[];
+  imagesTotal: number;
+  nextOffset: number;
+  hasMore: boolean;
   reviews: ReviewEntry[];
   friendQuestion: { author: string; question: string } | null;
   friendQuestions?: { questionId: string; author: string; question: string }[];
@@ -172,6 +175,8 @@ function PhotoBubble({
             src={image.url}
             alt={`Photo du défi ${challengeName(image.challengeId)} par ${image.pseudo}`}
             loading="lazy"
+            decoding="async"
+            fetchPriority="low"
             onError={() => setImageFailed(true)}
           />
         ) : (
@@ -212,13 +217,16 @@ export function Gallery({
 }: JoinedInfo & { onLeaderboard: () => void }) {
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState("");
   const [reviewImageId, setReviewImageId] = useState<string | null>(null);
   const [reviewFormOpen, setReviewFormOpen] = useState(false);
   const reviewCount = gallery?.reviews.filter(review => review.pseudo === pseudo).length || 0;
 
-  const fetchGallery = useCallback(() =>
-    apiRequest<GalleryData>(`/api/gallery?code=${encodeURIComponent(groupCode)}`),
+  const fetchGallery = useCallback((offset = 0) =>
+    apiRequest<GalleryData>(
+      `/api/gallery?code=${encodeURIComponent(groupCode)}&offset=${offset}&limit=12`,
+    ),
   [groupCode]);
 
   const loadGallery = useCallback(async () => {
@@ -233,6 +241,22 @@ export function Gallery({
       setLoading(false);
     }
   }, [fetchGallery]);
+
+  const loadMore = useCallback(async () => {
+    if (!gallery?.hasMore || loadingMore) return;
+    setLoadingMore(true);
+    setError("");
+    try {
+      const result = await fetchGallery(gallery.nextOffset);
+      setGallery(current => current
+        ? { ...result, images: [...current.images, ...result.images] }
+        : result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Les photos suivantes ne peuvent pas être chargées.");
+    } finally {
+      setLoadingMore(false);
+    }
+  }, [fetchGallery, gallery, loadingMore]);
 
   useEffect(() => {
     let active = true;
@@ -275,7 +299,7 @@ export function Gallery({
             <p className="edition-note">ALBUM DU GROUPE · {groupCode}</p>
             <h1>Les instants<br />qu’on garde.</h1>
           </div>
-          <button className="outline-btn refresh-btn" type="button" onClick={() => void loadGallery()} disabled={loading}>
+          <button className="outline-btn refresh-btn" type="button" onClick={() => void loadGallery()} disabled={loading || loadingMore}>
             {loading ? "Chargement…" : "Rafraîchir ↻"}
           </button>
         </div>
@@ -323,6 +347,16 @@ export function Gallery({
                   />
                 ))}
               </div>
+            )}
+            {gallery.hasMore && (
+              <button
+                className="outline-btn gallery-load-more"
+                type="button"
+                onClick={() => void loadMore()}
+                disabled={loadingMore}
+              >
+                {loadingMore ? "Chargement…" : `Voir plus de photos (${gallery.images.length}/${gallery.imagesTotal})`}
+              </button>
             )}
             {reviewFormOpen && (
               <ReviewForm

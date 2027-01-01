@@ -1,9 +1,4 @@
 import { useEffect, useRef, useState } from "react";
-import {
-  FilesetResolver,
-  GestureRecognizer,
-  ObjectDetector,
-} from "@mediapipe/tasks-vision";
 import { apiRequest } from "./api";
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
 const ANALYSIS_TIMEOUT_MS = 45000;
@@ -11,14 +6,28 @@ const MODELS = {
   gesture: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task",
   object: "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/latest/efficientdet_lite0.tflite",
 };
-let visionFilesetPromise: ReturnType<typeof FilesetResolver.forVisionTasks> | null = null;
+type VisionModule = typeof import("@mediapipe/tasks-vision");
+type VisionFileset = Awaited<ReturnType<VisionModule["FilesetResolver"]["forVisionTasks"]>>;
+let visionFilesetPromise: Promise<{ vision: VisionModule; fileset: VisionFileset }> | null = null;
+
+function prefersLowBandwidth() {
+  const connection = (navigator as Navigator & {
+    connection?: { effectiveType?: string; saveData?: boolean };
+  }).connection;
+  return Boolean(connection?.saveData) || ["slow-2g", "2g", "3g"].includes(connection?.effectiveType || "");
+}
 
 function getVisionFileset() {
   if (!visionFilesetPromise) {
-    visionFilesetPromise = FilesetResolver.forVisionTasks(WASM_URL).catch(error => {
-      visionFilesetPromise = null;
-      throw error;
-    });
+    visionFilesetPromise = import("@mediapipe/tasks-vision")
+      .then(async vision => ({
+        vision,
+        fileset: await vision.FilesetResolver.forVisionTasks(WASM_URL),
+      }))
+      .catch(error => {
+        visionFilesetPromise = null;
+        throw error;
+      });
   }
   return visionFilesetPromise;
 }
@@ -73,9 +82,9 @@ function classifyColor(bitmap: ImageBitmap): string | null {
 }
 
 async function analyzeImage(image: ImageBitmap, challengeId: ChallengeId, target: string): Promise<ChallengeResult> {
-  const vision = await getVisionFileset();
+  const { vision, fileset } = await getVisionFileset();
   if (challengeId === "gesture") {
-    const recognizer = await GestureRecognizer.createFromOptions(vision, {
+    const recognizer = await vision.GestureRecognizer.createFromOptions(fileset, {
       baseOptions: { modelAssetPath: MODELS.gesture },
       runningMode: "IMAGE",
       numHands: 2,
@@ -98,7 +107,7 @@ async function analyzeImage(image: ImageBitmap, challengeId: ChallengeId, target
     }
   }
 
-  const detector = await ObjectDetector.createFromOptions(vision, {
+  const detector = await vision.ObjectDetector.createFromOptions(fileset, {
     baseOptions: { modelAssetPath: MODELS.object },
     runningMode: "IMAGE",
     scoreThreshold: 0.35,
@@ -129,16 +138,22 @@ async function analyzeImage(image: ImageBitmap, challengeId: ChallengeId, target
   }
 }
 
-async function analyzeWithFallback(image: ImageBitmap, challengeId: ChallengeId, target: string): Promise<ChallengeResult> {
+async function analyzeWithFallback(image: ImageBitmap | null, challengeId: ChallengeId, target: string): Promise<ChallengeResult> {
   if (challengeId === "meme" || challengeId === "sticker") {
     return {
       challengeResult: "unanalyzed",
       challengeDetail: "Défi imitation du mème WhatsApp, image sauvegardée sans analyse.",
     };
   }
-
+  if (prefersLowBandwidth()) {
+    return {
+      challengeResult: "unanalyzed",
+      challengeDetail: "Analyse désactivée pour économiser les données de ta connexion.",
+    };
+  }
   let timeoutId = 0;
   try {
+    if (!image) throw new Error("Image indisponible pour l’analyse.");
     return await Promise.race([
       analyzeImage(image, challengeId, target),
       new Promise<never>((_, reject) => {
@@ -171,6 +186,7 @@ export function ChallengeCapture({
   const previewUrlRef = useRef<string | null>(null);
   const blobRef = useRef<Blob | null>(null);
   const uploadResultRef = useRef<ChallengeResult | null>(null);
+  const uploadIdRef = useRef<string | null>(null);
   const captureRef = useRef<() => void>(() => undefined);
   const [phase, setPhase] = useState<Phase>("idle");
   const [timeLeft, setTimeLeft] = useState(duration);
@@ -228,7 +244,10 @@ export function ChallengeCapture({
       if (!video || !video.videoWidth || !video.videoHeight) {
         throw new Error("La caméra n’a pas encore fourni d’image.");
       }
-      const scale = Math.min(1, 768 / video.videoWidth);
+      const lowBandwidth = prefersLowBandwidth();
+      const maxDimension = lowBandwidth ? 480 : 640;
+      const maxBytes = lowBandwidth ? 180 * 1024 : 350 * 1024;
+      const scale = Math.min(1, maxDimension / Math.max(video.videoWidth, video.videoHeight));
       const canvas = document.createElement("canvas");
       canvas.width = Math.round(video.videoWidth * scale);
       canvas.height = Math.round(video.videoHeight * scale);
@@ -238,11 +257,21 @@ export function ChallengeCapture({
       context.scale(-1, 1);
       context.drawImage(video, 0, 0, canvas.width, canvas.height);
 
-      const toBlob = (quality: number) => new Promise<Blob>((resolve, reject) => {
-        canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("La capture d’image a échoué.")), "image/webp", quality);
+      const encode = (source: HTMLCanvasElement, quality: number) => new Promise<Blob>((resolve, reject) => {
+        source.toBlob(blob => blob ? resolve(blob) : reject(new Error("La capture d’image a échoué.")), "image/webp", quality);
       });
-      let blob = await toBlob(0.7);
-      if (blob.size > 500 * 1024) blob = await toBlob(0.5);
+      let blob = await encode(canvas, lowBandwidth ? 0.62 : 0.72);
+      if (blob.size > maxBytes) blob = await encode(canvas, lowBandwidth ? 0.46 : 0.56);
+      if (blob.size > maxBytes) {
+        const reducedCanvas = document.createElement("canvas");
+        const reducedScale = Math.min(1, 320 / Math.max(canvas.width, canvas.height));
+        reducedCanvas.width = Math.round(canvas.width * reducedScale);
+        reducedCanvas.height = Math.round(canvas.height * reducedScale);
+        const reducedContext = reducedCanvas.getContext("2d");
+        if (!reducedContext) throw new Error("Impossible de réduire la taille de l’image.");
+        reducedContext.drawImage(canvas, 0, 0, reducedCanvas.width, reducedCanvas.height);
+        blob = await encode(reducedCanvas, 0.42);
+      }
       if (blob.size > 500 * 1024) throw new Error("L’image reste trop lourde après compression.");
 
       if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
@@ -250,10 +279,18 @@ export function ChallengeCapture({
       setPreviewUrl(previewUrlRef.current);
       blobRef.current = blob;
       stopCamera();
-      setPhase(challengeId === "meme" ? "uploading" : "analyzing");
-      const image = await createImageBitmap(blob);
-      const result = await analyzeWithFallback(image, challengeId, target);
-      image.close();
+      setPhase(challengeId === "meme" || lowBandwidth ? "uploading" : "analyzing");
+      let result: ChallengeResult;
+      if (challengeId === "meme" || challengeId === "sticker" || lowBandwidth) {
+        result = await analyzeWithFallback(null, challengeId, target);
+      } else {
+        const image = await createImageBitmap(blob);
+        try {
+          result = await analyzeWithFallback(image, challengeId, target);
+        } finally {
+          image.close();
+        }
+      }
       uploadResultRef.current = result;
       await upload(blob, result);
     } catch (caught) {
@@ -273,11 +310,13 @@ export function ChallengeCapture({
     form.append("challengeId", challengeId);
     form.append("challengeResult", result.challengeResult);
     form.append("challengeDetail", result.challengeDetail);
+    if (!uploadIdRef.current) uploadIdRef.current = crypto.randomUUID();
+    form.append("uploadId", uploadIdRef.current);
     try {
       await apiRequest<{ imageId: string; url: string }>("/api/upload", {
         method: "POST",
         body: form,
-      }, 30000);
+      }, 60000, true);
       setPhase("done");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "L’envoi de la photo a échoué.");

@@ -39,13 +39,20 @@ def upload_image(
     challengeId: str = Form(...),
     challengeResult: str = Form("fail"),
     challengeDetail: str = Form(""),
+    uploadId: str = Form(""),
 ):
     code = groupCode.upper()
+    try:
+        image_id = str(uuid.UUID(uploadId)) if uploadId else str(uuid.uuid4())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="uploadId invalide") from exc
+
     group_key = f"group:{code}"
     pipeline = redis.pipeline()
     pipeline.exists(group_key)
     pipeline.hget(f"{group_key}:consent", pseudo)
-    exists, consent = pipeline.exec()
+    pipeline.hget(f"{group_key}:uploadIds", image_id)
+    exists, consent, previous_upload = pipeline.exec()
     if exists == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
 
@@ -61,11 +68,28 @@ def upload_image(
     if file.content_type not in ("image/webp", "image/jpeg", "image/png"):
         raise HTTPException(status_code=400, detail="Type d'image non supporté")
 
+    if previous_upload:
+        if isinstance(previous_upload, bytes):
+            previous_upload = previous_upload.decode()
+        image_meta = json.loads(previous_upload)
+        try:
+            signed = get_supabase().storage.from_(BUCKET).create_signed_url(image_meta["path"], 3600)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"Erreur URL signée : {exc}") from exc
+        signed_url = signed.get("signedURL") if isinstance(signed, dict) else None
+        if not signed_url:
+            raise HTTPException(status_code=500, detail="Erreur URL signée")
+        return UploadResponse(
+            imageId=image_id,
+            url=signed_url,
+            expiresAt=(datetime.now(timezone.utc) + timedelta(hours=1)).isoformat(),
+            challengeResult=image_meta["challengeResult"],
+        )
+
     content = file.file.read(500 * 1024 + 1)
     if len(content) > 500 * 1024:
         raise HTTPException(status_code=400, detail="Image trop lourde (max 500 Ko)")
 
-    image_id = str(uuid.uuid4())
     path = f"groups/{code}/{challengeId}/{image_id}.webp"
     supabase = get_supabase()
 
@@ -73,7 +97,7 @@ def upload_image(
         supabase.storage.from_(BUCKET).upload(
             path,
             content,
-            file_options={"content-type": "image/webp"},
+            file_options={"content-type": "image/webp", "upsert": "true"},
         )
         signed = supabase.storage.from_(BUCKET).create_signed_url(path, 3600)
     except Exception as exc:
@@ -93,7 +117,10 @@ def upload_image(
         "challengeDetail": challengeDetail,
         "createdAt": created_at,
     }
-    redis.rpush(f"{group_key}:images", json.dumps(image_meta))
+    pipeline = redis.pipeline()
+    pipeline.hset(f"{group_key}:uploadIds", image_id, json.dumps(image_meta))
+    pipeline.rpush(f"{group_key}:images", json.dumps(image_meta))
+    pipeline.exec()
 
     return UploadResponse(
         imageId=image_id,

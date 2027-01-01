@@ -3,7 +3,7 @@ import logging
 import os
 from functools import lru_cache
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from supabase import ClientOptions, create_client
 
 from app.group_questions import normalize_group_questions
@@ -25,17 +25,24 @@ def get_supabase():
 
 
 @router.get("/api/gallery")
-def get_gallery(code: str):
+def get_gallery(
+    code: str,
+    offset: int = Query(0, ge=0),
+    limit: int | None = Query(None, ge=1, le=24),
+):
     code = code.upper()
     group_key = f"group:{code}"
+    image_start = -(offset + limit) if limit is not None else 0
+    image_end = -offset - 1 if limit is not None else -1
     pipeline = redis.pipeline()
     pipeline.exists(group_key)
     pipeline.hgetall(group_key)
-    pipeline.lrange(f"{group_key}:images", 0, -1)
+    pipeline.lrange(f"{group_key}:images", image_start, image_end)
+    pipeline.llen(f"{group_key}:images")
     pipeline.lrange(f"{group_key}:reviews", 0, -1)
     pipeline.lrange(f"{group_key}:friendQuestions", 0, -1)
     pipeline.hgetall(f"{group_key}:friendQuestion")
-    exists, group, images_raw, reviews_raw, questions_raw, legacy_question_raw = pipeline.exec()
+    exists, group, images_raw, total_images, reviews_raw, questions_raw, legacy_question_raw = pipeline.exec()
     if exists == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
 
@@ -68,6 +75,9 @@ def get_gallery(code: str):
     return {
         "groupName": group.get("name", ""),
         "images": images,
+        "imagesTotal": total_images,
+        "nextOffset": offset + len(images),
+        "hasMore": limit is not None and offset + len(images) < total_images,
         "reviews": reviews,
         "friendQuestion": {
             "author": friend_question["author"],

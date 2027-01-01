@@ -899,6 +899,13 @@
   gap: 38px 28px;
 }
 
+.gallery-load-more {
+  display: block;
+  min-height: 48px;
+  margin: 32px auto 0;
+  padding: 0 24px;
+}
+
 .gallery-photo {
   min-width: 0;
   padding: 22px 18px;

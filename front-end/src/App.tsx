@@ -655,7 +655,7 @@ function App() {
   }
   return (
     <div className="app-shell">
-      <audio ref={musicRef} src={MUSIC_SRC} preload="metadata" />
+      <audio ref={musicRef} src={MUSIC_SRC} preload="none" />
       {page}
       {musicStarted && (
         <button
