@@ -46,7 +46,7 @@ def submit_final_question(payload: FinalQuestionRequest):
     })
     redis.zincrby(f"group:{code}:scores", 4, payload.pseudo)
 
-    base_url = os.getenv("FRONTEND_URL", "http://localhost:5173").rstrip("/")
+    base_url = os.getenv("FRONTEND_URL", "https://happy-new-year-project-tau.vercel.app").rstrip("/")
     return FinalQuestionResponse(
         questionId=question_id,
         shareLink=f"{base_url}/?ref={code}",
