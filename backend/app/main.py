@@ -21,7 +21,7 @@ app.add_middleware(
         # "http://localhost:4173",
         # "http://127.0.0.1:4173",
         # "http://192.168.56.1:5173/"
-        "https://happy-new-year-project-tau.vercel.app/"
+        "https://happy-new-year-project-tau.vercel.app"
     ],
     # allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
     allow_methods=["*"],
