@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./App.css";
 import { ChallengeCapture, type ChallengeId } from "./Challenges";
-import { ApiError, apiRequest } from "./api";
+import { ApiError, apiRequest, setSessionToken } from "./api";
 import { AdminPage, Gallery, Leaderboard } from "./Community";
 import questionsData from "./data/questions.json";
 
@@ -139,10 +139,20 @@ function TypingTitle() {
 
 function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void; onClose: () => void }) {
   const refCode = new URLSearchParams(window.location.search).get("ref")?.toUpperCase() || "";
-  const [phase, setPhase] = useState<"identify" | "choose" | "create">("identify");
+  const [phase, setPhase] = useState<"identify" | "legacy-question" | "recovery" | "choose" | "create">("identify");
+  const [accountType, setAccountType] = useState<"new" | "returning">(refCode ? "returning" : "new");
   const [pseudo, setPseudo] = useState("");
   const [groupName, setGroupName] = useState("");
   const [groups, setGroups] = useState<Array<{ groupCode: string; groupName: string; memberCount: number }>>([]);
+  const [recoveryCode, setRecoveryCode] = useState("");
+  const [issuedRecoveryCode, setIssuedRecoveryCode] = useState("");
+  const [recoveryConfirmed, setRecoveryConfirmed] = useState(false);
+  const [legacyChallenge, setLegacyChallenge] = useState<{
+    challengeId: string;
+    question: string;
+    options: string[];
+  } | null>(null);
+  const [legacyAnswerIndex, setLegacyAnswerIndex] = useState("");
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -196,25 +206,90 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
     }
   }
 
+  async function loadUserGroups() {
+    const result = await apiRequest<{
+      groups: Array<{ groupCode: string; groupName: string; memberCount: number }>;
+    }>("/api/user-groups", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pseudo }),
+    });
+    setGroups(result.groups);
+    setPhase("choose");
+  }
+
+  async function startLegacyChallenge() {
+    const challenge = await apiRequest<{
+      challengeId: string;
+      question: string;
+      options: string[];
+    }>("/api/auth/legacy/challenge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pseudo }),
+    });
+    setLegacyChallenge(challenge);
+    setLegacyAnswerIndex("");
+    setPhase("legacy-question");
+  }
+
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     setLoading(true);
     setError("");
     try {
       if (phase === "identify") {
-        if (refCode) {
-          await joinGroup(refCode);
-          return;
+        if (accountType === "new") {
+          const result = await apiRequest<{ recoveryCode: string; sessionToken: string }>("/api/auth/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pseudo }),
+          });
+          setSessionToken(result.sessionToken);
+          setIssuedRecoveryCode(result.recoveryCode);
+          setRecoveryConfirmed(false);
+          setPhase("recovery");
+        } else if (recoveryCode.trim()) {
+          const result = await apiRequest<{ sessionToken: string }>("/api/auth/login", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ pseudo, recoveryCode }),
+          });
+          setSessionToken(result.sessionToken);
+          if (refCode) await joinGroup(refCode);
+          else await loadUserGroups();
+        } else {
+          try {
+            const session = await apiRequest<{ pseudo: string }>("/api/auth/session");
+            if (session.pseudo !== pseudo) {
+              await startLegacyChallenge();
+            } else if (refCode) {
+              await joinGroup(refCode);
+            } else {
+              await loadUserGroups();
+            }
+          } catch (sessionError) {
+            if (sessionError instanceof ApiError && sessionError.status === 401) {
+              await startLegacyChallenge();
+            } else {
+              throw sessionError;
+            }
+          }
         }
-        const result = await apiRequest<{
-          groups: Array<{ groupCode: string; groupName: string; memberCount: number }>;
-        }>("/api/user-groups", {
+      } else if (phase === "legacy-question" && legacyChallenge) {
+        const result = await apiRequest<{ recoveryCode: string; sessionToken: string }>("/api/auth/legacy/verify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ pseudo }),
+          body: JSON.stringify({
+            pseudo,
+            challengeId: legacyChallenge.challengeId,
+            answerIndex: Number(legacyAnswerIndex),
+          }),
         });
-        setGroups(result.groups);
-        setPhase("choose");
+        setSessionToken(result.sessionToken);
+        setIssuedRecoveryCode(result.recoveryCode);
+        setRecoveryConfirmed(false);
+        setPhase("recovery");
       } else if (phase === "create") {
         const result = await apiRequest<{
           groupCode: string;
@@ -240,6 +315,25 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
     }
   }
 
+  async function continueAfterRecovery() {
+    setLoading(true);
+    setError("");
+    try {
+      setIssuedRecoveryCode("");
+      if (refCode) {
+        await joinGroup(refCode);
+      } else if (accountType === "new") {
+        setPhase("create");
+      } else {
+        await loadUserGroups();
+      }
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Impossible de poursuivre la connexion.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function selectGroup(groupCode: string) {
     setLoading(true);
     setError("");
@@ -252,20 +346,86 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
       <button className="modal-close" type="button" onClick={onClose} aria-label="Fermer">×</button>
       <div className="join-heading">
         <p>MEMORY CLUB / 2027</p>
-        <h2 id="join-title">{phase === "identify" ? "Entre dans la soirée" : phase === "create" ? "Créer un groupe" : "Tes groupes"}</h2>
+        <h2 id="join-title">
+          {phase === "identify" ? "Entre dans la soirée"
+            : phase === "legacy-question" ? "Vérifie ton ancien profil"
+              : phase === "recovery" ? "Garde ta clé"
+                : phase === "create" ? "Créer un groupe" : "Tes groupes"}
+        </h2>
       </div>
       {phase === "identify" ? (
         <>
+          <div className="account-type-switch" aria-label="Type de joueur">
+            <button type="button" className={accountType === "new" ? "active" : ""} onClick={() => {
+              setAccountType("new");
+              setError("");
+            }}>Nouveau</button>
+            <button type="button" className={accountType === "returning" ? "active" : ""} onClick={() => {
+              setAccountType("returning");
+              setError("");
+            }}>Ancien</button>
+          </div>
           <label>
             <span>Ton pseudo</span>
             <input value={pseudo} onChange={event => setPseudo(event.target.value)} minLength={2} maxLength={20} required placeholder="Ex. Begin" autoComplete="nickname" />
           </label>
+          {accountType === "returning" && (
+            <>
+              <label>
+                <span>Clé de récupération <em>facultative sur cet appareil</em></span>
+                <input type="password" value={recoveryCode} onChange={event => setRecoveryCode(event.target.value)} maxLength={64} autoComplete="one-time-code" placeholder="Ta clé personnelle" />
+              </label>
+              <button className="text-back-btn" type="button" disabled={loading} onClick={async () => {
+                setLoading(true);
+                setError("");
+                try {
+                  await startLegacyChallenge();
+                } catch (caught) {
+                  setError(caught instanceof Error ? caught.message : "Impossible de vérifier cet ancien profil.");
+                } finally {
+                  setLoading(false);
+                }
+              }}>Ancien profil sans clé ? Répondre à une question</button>
+            </>
+          )}
           {refCode && (
             <label className="consent-label">
               <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
               <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
             </label>
           )}
+        </>
+      ) : phase === "legacy-question" && legacyChallenge ? (
+        <>
+          <p className="muted-copy">Choisis la réponse que tu avais sélectionnée lors de ta première partie.</p>
+          <p className="legacy-question-text">{legacyChallenge.question}</p>
+          <div className="legacy-answer-options">
+            {legacyChallenge.options.map((option, index) => (
+              <label className="legacy-answer-option" key={`${index}-${option}`}>
+                <input
+                  type="radio"
+                  name="legacy-answer"
+                  value={index}
+                  checked={legacyAnswerIndex === String(index)}
+                  onChange={event => setLegacyAnswerIndex(event.target.value)}
+                  required
+                />
+                <span>{option}</span>
+              </label>
+            ))}
+          </div>
+        </>
+      ) : phase === "recovery" ? (
+        <>
+          <p className="muted-copy">Cette clé est affichée une seule fois. Conserve-la pour retrouver tes groupes sur un autre appareil.</p>
+          <label>
+            <span>Clé de récupération</span>
+            <input readOnly value={issuedRecoveryCode} onFocus={event => event.currentTarget.select()} aria-label="Clé de récupération" />
+          </label>
+          <label className="consent-label">
+            <input type="checkbox" checked={recoveryConfirmed} onChange={event => setRecoveryConfirmed(event.target.checked)} />
+            <span>J’ai enregistré ma clé de récupération.</span>
+          </label>
         </>
       ) : (
         <>
@@ -292,19 +452,47 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
               <input value={groupName} onChange={event => setGroupName(event.target.value)} minLength={2} maxLength={30} required placeholder="Les amis" />
             </label>
           )}
-          <label className="consent-label">
-            <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
-            <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
-          </label>
+          {phase === "choose" && (
+            <label className="consent-label">
+              <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+              <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
+            </label>
+          )}
+          {phase === "create" && (
+            <label className="consent-label">
+              <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+              <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
+            </label>
+          )}
         </>
       )}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {phase !== "choose" && (
+      {phase === "identify" && (
         <button className="primary-btn" type="submit" disabled={loading}>
-          {loading ? "Chargement..." : phase === "create" ? "Créer la soirée" : refCode ? "Rejoindre la soirée" : "Continuer"}
+          {loading ? "Chargement..." : accountType === "new" ? "Créer mon profil" : "Continuer"}
         </button>
       )}
-      {phase === "create" && <button className="text-back-btn" type="button" onClick={() => setPhase("choose")}>Retour aux groupes</button>}
+      {phase === "legacy-question" && (
+        <>
+          <button className="primary-btn" type="submit" disabled={loading || legacyAnswerIndex === ""}>
+            {loading ? "Vérification…" : "Valider ma réponse"}
+          </button>
+          <button className="text-back-btn" type="button" onClick={() => setPhase("identify")}>Retour</button>
+        </>
+      )}
+      {phase === "recovery" && (
+        <button className="primary-btn" type="button" disabled={loading || !recoveryConfirmed} onClick={() => void continueAfterRecovery()}>
+          {loading ? "Chargement…" : "Continuer"}
+        </button>
+      )}
+      {phase === "create" && (
+        <>
+          <button className="primary-btn" type="submit" disabled={loading}>
+            {loading ? "Création…" : "Créer la soirée"}
+          </button>
+          <button className="text-back-btn" type="button" onClick={() => setPhase("choose")}>Retour aux groupes</button>
+        </>
+      )}
     </form>
   );
 }
@@ -433,6 +621,12 @@ function Quiz({
     setDisabled(true);
     setFeedback("");
     const question = queue[current];
+    if (question.level !== "group") {
+      const locallyCorrect = Number(answerValue) === question.answer;
+      setFeedback(locallyCorrect
+        ? "Bonne réponse — synchronisation du score…"
+        : "Pas tout à fait — synchronisation du score…");
+    }
     let saved = false;
     try {
       const result = await apiRequest<{
@@ -558,9 +752,11 @@ function Final({
   const [answer, setAnswer] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [error, setError] = useState("");
+  const [copyError, setCopyError] = useState("");
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [bonusAwarded, setBonusAwarded] = useState(false);
+  const shareLinkInputRef = useRef<HTMLInputElement>(null);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -587,8 +783,33 @@ function Final({
   }
 
   async function copyLink() {
-    await navigator.clipboard.writeText(shareLink);
-    setCopied(true);
+    setCopied(false);
+    setCopyError("");
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareLink);
+        setCopied(true);
+        return;
+      }
+    } catch {
+      // Fall back to selecting the visible link for older browsers or denied clipboard access.
+    }
+
+    const input = shareLinkInputRef.current;
+    if (input) {
+      input.focus();
+      input.select();
+      try {
+        if (document.execCommand("copy")) {
+          setCopied(true);
+          input.setSelectionRange(0, 0);
+          return;
+        }
+      } catch {
+        // Leave the link selected so it can still be copied manually.
+      }
+    }
+    setCopyError("La copie automatique a échoué. Le lien est sélectionné : copie-le manuellement.");
   }
 
   return (
@@ -625,9 +846,14 @@ function Final({
               <p className="edition-note">LIEN PRÊT</p>
               <h2>Ta question est en ligne.</h2>
               <div className="share-box">
-                <input readOnly value={shareLink} aria-label="Lien de partage" />
+                <input ref={shareLinkInputRef} readOnly value={shareLink} aria-label="Lien de partage" onFocus={event => event.currentTarget.select()} />
                 <button type="button" onClick={copyLink}>{copied ? "Copié" : "Copier"}</button>
               </div>
+              {(copied || copyError) && (
+                <p className={copyError ? "copy-feedback copy-error" : "copy-feedback"} role={copyError ? "alert" : "status"}>
+                  {copyError || "Lien copié dans le presse-papiers."}
+                </p>
+              )}
               <div className="final-navigation">
                 <button className="primary-btn" type="button" onClick={onGallery}>Voir la galerie</button>
                 <button className="outline-btn" type="button" onClick={onLeaderboard}>Voir le classement</button>

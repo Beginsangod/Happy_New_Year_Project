@@ -1,9 +1,10 @@
 import random
 import string
 from datetime import datetime, timezone
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from typing import Optional
+from app.auth import require_session
 from app.group_questions import normalize_group_questions
 from app.redis_client import redis
 
@@ -37,7 +38,8 @@ def group_code_exists(code: str) -> bool:
 # ---------- Endpoint ----------
 
 @router.post("/api/join", response_model=JoinResponse)
-def join_group(payload: JoinRequest):
+def join_group(payload: JoinRequest, request: Request):
+    require_session(request, payload.pseudo)
     # 1. Cas : rejoindre un groupe existant
     if payload.groupCode:
         code = payload.groupCode.upper()

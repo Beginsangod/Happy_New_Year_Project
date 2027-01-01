@@ -245,6 +245,67 @@
   }
 }
 
+.account-type-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--line);
+}
+
+.account-type-switch button {
+  min-height: 46px;
+  border: 0;
+  background: transparent;
+  color: rgba(241, 237, 223, 0.62);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.account-type-switch button.active {
+  background: var(--paper);
+  color: var(--ink);
+}
+
+.legacy-question-text {
+  margin: 0;
+  padding: 18px;
+  border-left: 3px solid var(--orange);
+  background: rgba(255, 107, 53, 0.07);
+  color: var(--paper);
+  font-size: 18px;
+  line-height: 1.35;
+}
+
+.legacy-answer-options {
+  display: grid;
+  gap: 8px;
+}
+
+.legacy-answer-option {
+  grid-template-columns: 20px 1fr;
+  align-items: center;
+  gap: 12px !important;
+  padding: 12px;
+  border: 1px solid var(--line);
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+.join-form .legacy-answer-option input[type="radio"] {
+  width: 18px;
+  height: 18px;
+  min-height: 18px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  accent-color: var(--acid);
+}
+
+.legacy-answer-option span {
+  line-height: 1.4;
+}
+
 .user-groups-list {
   display: grid;
   gap: 10px;
@@ -810,6 +871,17 @@
   text-transform: uppercase;
 }
 
+.copy-feedback {
+  margin: -12px 0 0;
+  color: var(--acid);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.copy-feedback.copy-error {
+  color: #ffb097;
+}
+
 .text-btn {
   width: fit-content;
   border: 0;
@@ -1076,6 +1148,46 @@
   margin: 8px 0 0;
   font-size: clamp(22px, 4vw, 36px);
   line-height: 1.12;
+}
+
+.friend-question-responses {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid rgba(241, 237, 223, 0.14);
+}
+
+.friend-question-responses .question-kicker {
+  margin: 0 0 10px;
+}
+
+.friend-question-responses ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.friend-question-responses li {
+  display: grid;
+  grid-template-columns: minmax(90px, 0.3fr) 1fr;
+  gap: 12px;
+  padding: 10px 12px;
+  background: rgba(241, 237, 223, 0.04);
+  font-size: 13px;
+}
+
+.friend-question-responses li strong {
+  color: var(--acid);
+}
+
+.friend-question-responses li span {
+  overflow-wrap: anywhere;
+}
+
+.friend-question-responses > .muted-copy {
+  margin: 0;
+  font-size: 13px;
 }
 
 .review-form {

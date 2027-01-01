@@ -1,6 +1,7 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 from pydantic import BaseModel, Field
 
+from app.auth import require_session
 from app.group_directory import groups_for_pseudo
 
 
@@ -23,7 +24,8 @@ class UserGroupsResponse(BaseModel):
 
 
 @router.post("/api/user-groups", response_model=UserGroupsResponse)
-def list_user_groups(payload: UserGroupsRequest):
+def list_user_groups(payload: UserGroupsRequest, request: Request):
+    require_session(request, payload.pseudo)
     return UserGroupsResponse(
         pseudo=payload.pseudo,
         groups=groups_for_pseudo(payload.pseudo),

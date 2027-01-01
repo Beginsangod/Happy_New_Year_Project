@@ -4,10 +4,11 @@ import uuid
 from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 from supabase import ClientOptions, create_client
 
+from app.auth import require_session
 from app.redis_client import redis
 
 
@@ -33,6 +34,7 @@ class UploadResponse(BaseModel):
 
 @router.post("/api/upload", response_model=UploadResponse)
 def upload_image(
+    request: Request,
     file: UploadFile = File(...),
     groupCode: str = Form(...),
     pseudo: str = Form(...),
@@ -41,6 +43,7 @@ def upload_image(
     challengeDetail: str = Form(""),
     uploadId: str = Form(""),
 ):
+    require_session(request, pseudo)
     code = groupCode.upper()
     try:
         image_id = str(uuid.UUID(uploadId)) if uploadId else str(uuid.uuid4())
@@ -50,12 +53,17 @@ def upload_image(
     group_key = f"group:{code}"
     pipeline = redis.pipeline()
     pipeline.exists(group_key)
+    pipeline.hget(group_key, "members")
     pipeline.hget(f"{group_key}:consent", pseudo)
     pipeline.hget(f"{group_key}:uploadIds", image_id)
-    exists, consent, previous_upload = pipeline.exec()
+    exists, members_raw, consent, previous_upload = pipeline.exec()
     if exists == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
 
+    if isinstance(members_raw, bytes):
+        members_raw = members_raw.decode()
+    if pseudo not in (members_raw or "").split(","):
+        raise HTTPException(status_code=403, detail="Pseudo non membre du groupe")
     if isinstance(consent, bytes):
         consent = consent.decode()
     if consent != "true":

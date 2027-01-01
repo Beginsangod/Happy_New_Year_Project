@@ -1,6 +1,7 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.auth import require_session
 from app.group_ranking import build_group_ranking
 from app.redis_client import redis
 
@@ -30,7 +31,8 @@ class ResumeResponse(BaseModel):
 
 
 @router.post("/api/resume", response_model=ResumeResponse)
-def resume_group(payload: ResumeRequest):
+def resume_group(payload: ResumeRequest, request: Request):
+    require_session(request, payload.pseudo)
     code = payload.groupCode.upper()
     group_key = f"group:{code}"
 

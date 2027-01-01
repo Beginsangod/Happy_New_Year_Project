@@ -4,6 +4,26 @@ export const API_URL = (
   (isLocalhost ? "http://127.0.0.1:8000" : "https://happy-new-year-project.onrender.com")
 ).replace(/\/$/, "");
 
+let sessionTokenInMemory: string | null = null;
+
+export function setSessionToken(token: string) {
+  sessionTokenInMemory = token;
+  try {
+    window.sessionStorage.setItem("gameSession", token);
+  } catch {
+    // Keep this tab authenticated even when browser storage is unavailable.
+  }
+}
+
+function getSessionToken() {
+  if (sessionTokenInMemory) return sessionTokenInMemory;
+  try {
+    return window.sessionStorage.getItem("gameSession");
+  } catch {
+    return null;
+  }
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -26,10 +46,17 @@ export async function apiRequest<T>(
   for (let attempt = 0; ; attempt += 1) {
     const controller = new AbortController();
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
+    const headers = new Headers(options?.headers);
+    const sessionToken = getSessionToken();
+    if (sessionToken && !headers.has("Authorization")) {
+      headers.set("Authorization", `Bearer ${sessionToken}`);
+    }
     let response: Response;
     try {
       response = await fetch(`${API_URL}${path}`, {
         ...options,
+        headers,
+        credentials: options?.credentials ?? "include",
         signal: controller.signal,
       });
     } catch (caught) {

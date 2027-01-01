@@ -18,5 +18,5 @@ redis = Redis(
 redis._http._client.close()
 redis._http._client = httpx.Client(
     timeout=httpx.Timeout(3.0, connect=1.5),
-    limits=httpx.Limits(max_connections=40, max_keepalive_connections=20),
+    limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
 )

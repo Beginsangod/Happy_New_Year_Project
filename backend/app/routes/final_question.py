@@ -3,10 +3,11 @@ import os
 import uuid
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.group_questions import load_group_questions
+from app.auth import require_session
 from app.redis_client import redis
 
 
@@ -27,7 +28,8 @@ class FinalQuestionResponse(BaseModel):
 
 
 @router.post("/api/final-question", response_model=FinalQuestionResponse)
-def submit_final_question(payload: FinalQuestionRequest):
+def submit_final_question(payload: FinalQuestionRequest, request: Request):
+    require_session(request, payload.pseudo)
     code = payload.groupCode.upper()
     group_key = f"group:{code}"
     pipeline = redis.pipeline()
@@ -51,9 +53,10 @@ def submit_final_question(payload: FinalQuestionRequest):
     }
     pipeline = redis.pipeline()
     pipeline.rpush(f"group:{code}:friendQuestions", json.dumps(question))
+    pipeline.hset(f"group:{code}:friendQuestionAnswers", question_id, payload.answer)
     pipeline.hsetnx(f"group:{code}:friendQuestionBonuses", payload.pseudo, "1")
-    points_result = pipeline.exec()
-    points = 4 if int(points_result[1]) == 1 else 0
+    results = pipeline.exec()
+    points = 4 if int(results[2]) == 1 else 0
     if points:
         redis.zincrby(f"group:{code}:scores", points, payload.pseudo)
 

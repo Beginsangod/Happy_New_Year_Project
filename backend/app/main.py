@@ -1,6 +1,8 @@
+from contextlib import asynccontextmanager
 import logging
 import os
 
+import anyio
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -15,9 +17,16 @@ from app.routes.leaderboard import router as leaderboard_router
 from app.routes.resume import router as resume_router
 from app.routes.user_groups import router as user_groups_router
 from app.routes.admin import router as admin_router
+from app.routes.auth import router as auth_router
 
 
-app = FastAPI(title="Happy New Year API")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    anyio.to_thread.current_default_thread_limiter().total_tokens = 8
+    yield
+
+
+app = FastAPI(title="Happy New Year API", lifespan=lifespan)
 logger = logging.getLogger(__name__)
 
 app.add_middleware(
@@ -32,6 +41,7 @@ app.add_middleware(
     ],
     allow_methods=["GET", "POST"],
     allow_headers=["Authorization", "Content-Type"],
+    allow_credentials=True,
 )
 
 
@@ -55,3 +65,4 @@ app.include_router(leaderboard_router)
 app.include_router(resume_router)
 app.include_router(user_groups_router)
 app.include_router(admin_router)
+app.include_router(auth_router)

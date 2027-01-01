@@ -25,6 +25,13 @@ type GalleryImage = {
   url: string;
 };
 
+type GroupQuestionEntry = {
+  questionId: string;
+  author: string;
+  question: string;
+  responses?: { pseudo: string; answer: string }[];
+};
+
 type GalleryData = {
   groupName: string;
   images: GalleryImage[];
@@ -32,8 +39,24 @@ type GalleryData = {
   nextOffset: number;
   hasMore: boolean;
   reviews: ReviewEntry[];
-  friendQuestion: { author: string; question: string } | null;
-  friendQuestions?: { questionId: string; author: string; question: string }[];
+  reviewsTotal: number;
+  nextReviewsOffset: number;
+  hasMoreReviews: boolean;
+  myReviewCount: number;
+  friendQuestion: GroupQuestionEntry | null;
+  friendQuestions?: GroupQuestionEntry[];
+  friendQuestionsTotal: number;
+  nextQuestionOffset: number;
+  hasMoreFriendQuestions: boolean;
+};
+
+type GalleryRequestOptions = {
+  imageOffset?: number;
+  imageLimit?: number;
+  reviewsOffset?: number;
+  reviewsLimit?: number;
+  questionsOffset?: number;
+  questionsLimit?: number;
 };
 
 type RankingEntry = {
@@ -197,15 +220,25 @@ export function Gallery({
   const [gallery, setGallery] = useState<GalleryData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadingMoreReviews, setLoadingMoreReviews] = useState(false);
+  const [loadingMoreQuestions, setLoadingMoreQuestions] = useState(false);
   const [error, setError] = useState("");
   const [reviewFormOpen, setReviewFormOpen] = useState(false);
-  const reviewCount = gallery?.reviews.filter(review => review.pseudo === pseudo).length || 0;
+  const reviewCount = gallery?.myReviewCount || 0;
 
-  const fetchGallery = useCallback((offset = 0) =>
-    apiRequest<GalleryData>(
-      `/api/gallery?code=${encodeURIComponent(groupCode)}&offset=${offset}&limit=12`,
-    ),
-  [groupCode]);
+  const fetchGallery = useCallback((options: GalleryRequestOptions = {}) => {
+    const params = new URLSearchParams({
+      code: groupCode,
+      pseudo,
+      offset: String(options.imageOffset ?? 0),
+      limit: String(options.imageLimit ?? 12),
+      reviewsOffset: String(options.reviewsOffset ?? 0),
+      reviewsLimit: String(options.reviewsLimit ?? 50),
+      questionsOffset: String(options.questionsOffset ?? 0),
+      questionsLimit: String(options.questionsLimit ?? 10),
+    });
+    return apiRequest<GalleryData>(`/api/gallery?${params.toString()}`);
+  }, [groupCode, pseudo]);
 
   const loadGallery = useCallback(async () => {
     setLoading(true);
@@ -225,9 +258,22 @@ export function Gallery({
     setLoadingMore(true);
     setError("");
     try {
-      const result = await fetchGallery(gallery.nextOffset);
+      const result = await fetchGallery({
+        imageOffset: gallery.nextOffset,
+        reviewsLimit: 0,
+        questionsLimit: 0,
+      });
       setGallery(current => current
-        ? { ...result, images: [...current.images, ...result.images] }
+        ? {
+          ...result,
+          images: [...current.images, ...result.images],
+          reviews: current.reviews,
+          nextReviewsOffset: current.nextReviewsOffset,
+          hasMoreReviews: current.hasMoreReviews,
+          friendQuestions: current.friendQuestions,
+          nextQuestionOffset: current.nextQuestionOffset,
+          hasMoreFriendQuestions: current.hasMoreFriendQuestions,
+        }
         : result);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Les photos suivantes ne peuvent pas être chargées.");
@@ -235,6 +281,67 @@ export function Gallery({
       setLoadingMore(false);
     }
   }, [fetchGallery, gallery, loadingMore]);
+
+  const loadMoreReviews = useCallback(async () => {
+    if (!gallery?.hasMoreReviews || loadingMoreReviews) return;
+    setLoadingMoreReviews(true);
+    setError("");
+    try {
+      const result = await fetchGallery({
+        imageLimit: 1,
+        reviewsOffset: gallery.nextReviewsOffset,
+        questionsLimit: 0,
+      });
+      setGallery(current => current
+        ? {
+          ...current,
+          reviews: [
+            ...current.reviews,
+            ...result.reviews.filter(review =>
+              !current.reviews.some(existing => existing.reviewId === review.reviewId),
+            ),
+          ],
+          reviewsTotal: result.reviewsTotal,
+          nextReviewsOffset: result.nextReviewsOffset,
+          hasMoreReviews: result.hasMoreReviews,
+          myReviewCount: result.myReviewCount,
+        }
+        : result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Les avis suivants ne peuvent pas être chargés.");
+    } finally {
+      setLoadingMoreReviews(false);
+    }
+  }, [fetchGallery, gallery, loadingMoreReviews]);
+
+  const loadMoreQuestions = useCallback(async () => {
+    if (!gallery?.hasMoreFriendQuestions || loadingMoreQuestions) return;
+    setLoadingMoreQuestions(true);
+    setError("");
+    try {
+      const result = await fetchGallery({
+        imageLimit: 1,
+        reviewsLimit: 0,
+        questionsOffset: gallery.nextQuestionOffset,
+      });
+      setGallery(current => current
+        ? {
+          ...current,
+          friendQuestions: [
+            ...(current.friendQuestions || []),
+            ...(result.friendQuestions || []),
+          ],
+          friendQuestionsTotal: result.friendQuestionsTotal,
+          nextQuestionOffset: result.nextQuestionOffset,
+          hasMoreFriendQuestions: result.hasMoreFriendQuestions,
+        }
+        : result);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Les questions suivantes ne peuvent pas être chargées.");
+    } finally {
+      setLoadingMoreQuestions(false);
+    }
+  }, [fetchGallery, gallery, loadingMoreQuestions]);
 
   useEffect(() => {
     let active = true;
@@ -259,7 +366,12 @@ export function Gallery({
 
   function addReview(review: ReviewEntry) {
     setGallery(current => current
-      ? { ...current, reviews: [...current.reviews, review] }
+      ? {
+        ...current,
+        reviews: [...current.reviews, review],
+        reviewsTotal: current.reviewsTotal + 1,
+        myReviewCount: current.myReviewCount + 1,
+      }
       : current);
     setReviewFormOpen(false);
   }
@@ -297,14 +409,37 @@ export function Gallery({
             {(gallery.friendQuestions?.length
               ? gallery.friendQuestions
               : gallery.friendQuestion
-                ? [{ questionId: "legacy", ...gallery.friendQuestion }]
+                ? [{ ...gallery.friendQuestion, questionId: gallery.friendQuestion.questionId || "legacy" }]
                 : []
             ).map(question => (
               <aside className="friend-question" key={question.questionId}>
                 <p className="question-kicker">QUESTION BONUS · {question.author}</p>
                 <h2>{question.question}</h2>
+                <div className="friend-question-responses">
+                  <p className="question-kicker">RÉPONSES · {question.responses?.length || 0}</p>
+                  {question.responses?.length ? (
+                    <ul>
+                      {question.responses.map(response => (
+                        <li key={response.pseudo}>
+                          <strong>{response.pseudo}</strong>
+                          <span>{response.answer}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : <p className="muted-copy">Aucune réponse pour le moment.</p>}
+                </div>
               </aside>
             ))}
+            {gallery.hasMoreFriendQuestions && (
+              <button
+                className="outline-btn gallery-load-more"
+                type="button"
+                onClick={() => void loadMoreQuestions()}
+                disabled={loadingMoreQuestions}
+              >
+                {loadingMoreQuestions ? "Chargement…" : "Voir plus de questions"}
+              </button>
+            )}
             {gallery.images.length === 0 ? (
               <div className="gallery-empty">
                 <span aria-hidden="true">✦</span>
@@ -359,10 +494,20 @@ export function Gallery({
                     <div><strong>{review.pseudo}</strong><time dateTime={review.createdAt}>{formatDate(review.createdAt)}</time></div>
                   </article>
                 ))}
-                {gallery.reviews.every(review => review.imageId) && (
+                {gallery.reviews.every(review => review.imageId) && !gallery.hasMoreReviews && (
                   <p className="muted-copy">Pas encore de mot dans le livre d’or.</p>
                 )}
               </div>
+              {gallery.hasMoreReviews && (
+                <button
+                  className="outline-btn gallery-load-more"
+                  type="button"
+                  onClick={() => void loadMoreReviews()}
+                  disabled={loadingMoreReviews}
+                >
+                  {loadingMoreReviews ? "Chargement…" : "Voir plus de mots"}
+                </button>
+              )}
             </section>
           </>
         )}

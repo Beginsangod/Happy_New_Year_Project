@@ -1,10 +1,11 @@
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from app.group_questions import normalize_group_questions
+from app.auth import require_session
 from app.redis_client import redis
 
 
@@ -48,7 +49,8 @@ def decode_value(value):
 
 
 @router.post("/api/answers", response_model=AnswerResponse)
-def submit_answer(payload: AnswerRequest):
+def submit_answer(payload: AnswerRequest, request: Request):
+    require_session(request, payload.pseudo)
     code = payload.groupCode.upper()
     question_id = payload.questionId
     is_group_question = question_id.startswith("group_")
@@ -62,8 +64,7 @@ def submit_answer(payload: AnswerRequest):
     pipeline.hget(answers_key, question_id)
     pipeline.zscore(scores_key, payload.pseudo)
     if is_group_question:
-        pipeline.lrange(f"{group_key}:friendQuestions", 0, -1)
-        pipeline.hgetall(f"{group_key}:friendQuestion")
+        pipeline.hget(f"{group_key}:friendQuestionAnswers", question_id[len("group_"):])
     results = pipeline.exec()
 
     if results[0] == 0:
@@ -75,17 +76,28 @@ def submit_answer(payload: AnswerRequest):
         raise HTTPException(status_code=403, detail="Pseudo non membre du groupe")
 
     if is_group_question:
-        group_questions = normalize_group_questions(results[4], results[5])
-        question = next(
-            (
-                item for item in group_questions
-                if f"group_{item['questionId']}" == question_id
-            ),
-            None,
-        )
-        if question is None:
-            raise HTTPException(status_code=404, detail="Question introuvable")
-        expected_answer = question["answer"].strip()
+        expected_answer_raw = decode_value(results[4])
+        if expected_answer_raw is not None:
+            expected_answer = str(expected_answer_raw).strip()
+        else:
+            legacy_pipeline = redis.pipeline()
+            legacy_pipeline.lrange(f"{group_key}:friendQuestions", 0, -1)
+            legacy_pipeline.hgetall(f"{group_key}:friendQuestion")
+            group_questions_raw, legacy_question_raw = legacy_pipeline.exec()
+            group_questions = normalize_group_questions(group_questions_raw, legacy_question_raw)
+            question = next(
+                (item for item in group_questions if f"group_{item['questionId']}" == question_id),
+                None,
+            )
+            if question is not None:
+                expected_answer = question["answer"].strip()
+                redis.hset(
+                    f"{group_key}:friendQuestionAnswers",
+                    question["questionId"],
+                    expected_answer,
+                )
+            else:
+                raise HTTPException(status_code=404, detail="Question introuvable")
         submitted_answer = (payload.answerText or "").strip()
         correct = (
             submitted_answer.casefold() == expected_answer.casefold()
