@@ -2,6 +2,33 @@
   min-height: 100vh;
 }
 
+.app-shell {
+  min-height: 100vh;
+}
+
+.music-toggle {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 15;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  border: 1px solid var(--line);
+  background: rgba(16, 17, 15, 0.88);
+  color: var(--paper);
+  padding: 0 14px;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+}
+
+.music-toggle span {
+  color: var(--acid);
+  font-size: 17px;
+}
+
 :root {
   --ink: #10110f;
   --paper: #f1eddf;
@@ -482,6 +509,89 @@
 
 .challenge-actions .text-btn {
   justify-self: center;
+}
+
+.whatsapp-meme {
+  width: min(390px, 100%);
+  margin: 20px auto 24px;
+  border: 1px solid rgba(241, 237, 223, 0.24);
+  background: #e8dfd1;
+  color: #17231d;
+  text-align: left;
+  overflow: hidden;
+}
+
+.whatsapp-meme-header {
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #075e54;
+  color: #fff;
+}
+
+.whatsapp-meme-header > span {
+  font-size: 25px;
+}
+
+.whatsapp-meme-header div {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+}
+
+.whatsapp-meme-header strong {
+  font-size: 13px;
+}
+
+.whatsapp-meme-header small {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 10px;
+}
+
+.whatsapp-meme-chat {
+  min-height: 168px;
+  padding: 16px 12px 12px;
+  background:
+    radial-gradient(circle at 20% 30%, rgba(255, 255, 255, 0.34), transparent 3px),
+    #d8d0c3;
+}
+
+.whatsapp-bubble {
+  width: fit-content;
+  max-width: 88%;
+  margin: 0 0 12px;
+  padding: 10px 12px 6px;
+  border-radius: 3px 12px 12px 12px;
+  background: #fff;
+  color: #18211c;
+  font-size: 13px;
+  line-height: 1.35;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.whatsapp-bubble small {
+  display: block;
+  margin-top: 5px;
+  color: #6a796f;
+  font-size: 9px;
+  text-align: right;
+}
+
+.whatsapp-bubble-reply {
+  margin-left: auto;
+  border-radius: 12px 3px 12px 12px;
+  background: #d7f8c6;
+}
+
+.whatsapp-caption {
+  display: block;
+  margin-top: 16px;
+  color: #075e54;
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-align: center;
 }
 
 .challenge-done img,

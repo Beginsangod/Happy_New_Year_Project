@@ -3,20 +3,33 @@ import {
   FilesetResolver,
   GestureRecognizer,
   ObjectDetector,
-  PoseLandmarker,
 } from "@mediapipe/tasks-vision";
 
 const API_URL = (
-  import.meta.env.VITE_API_URL
-);
+  import.meta.env.VITE_API_URL ||
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "")
+).replace(/\/$/, "");
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
+const ANALYSIS_TIMEOUT_MS = 45000;
 const MODELS = {
-  pose: "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task",
   gesture: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/latest/gesture_recognizer.task",
   object: "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/latest/efficientdet_lite0.tflite",
 };
+let visionFilesetPromise: ReturnType<typeof FilesetResolver.forVisionTasks> | null = null;
 
-export type ChallengeId = "sticker" | "gesture" | "object";
+function getVisionFileset() {
+  if (!visionFilesetPromise) {
+    visionFilesetPromise = FilesetResolver.forVisionTasks(WASM_URL).catch(error => {
+      visionFilesetPromise = null;
+      throw error;
+    });
+  }
+  return visionFilesetPromise;
+}
+
+export type ChallengeId = "meme" | "sticker" | "gesture" | "object";
 export type ChallengeResult = {
   challengeResult: "success" | "fail" | "unanalyzed";
   challengeDetail: string;
@@ -66,36 +79,7 @@ function classifyColor(bitmap: ImageBitmap): string | null {
 }
 
 async function analyzeImage(image: ImageBitmap, challengeId: ChallengeId, target: string): Promise<ChallengeResult> {
-  const vision = await FilesetResolver.forVisionTasks(WASM_URL);
-  if (challengeId === "sticker") {
-    const landmarker = await PoseLandmarker.createFromOptions(vision, {
-      baseOptions: { modelAssetPath: MODELS.pose },
-      runningMode: "IMAGE",
-      numPoses: 1,
-    });
-    try {
-      const result = landmarker.detect(image);
-      const landmarks = result.landmarks[0];
-      if (!landmarks) return { challengeResult: "fail", challengeDetail: "Aucune pose détectée." };
-      const shoulderLeft = landmarks[11];
-      const shoulderRight = landmarks[12];
-      const wristLeft = landmarks[15];
-      const wristRight = landmarks[16];
-      if (!shoulderLeft || !shoulderRight || !wristLeft || !wristRight) {
-        return { challengeResult: "fail", challengeDetail: "Pose trop difficile à analyser." };
-      }
-      const success = wristLeft.y < shoulderLeft.y && wristRight.y < shoulderRight.y;
-      return {
-        challengeResult: success ? "success" : "fail",
-        challengeDetail: success
-          ? "Les deux poignets sont au-dessus des épaules."
-          : "Lève les deux mains au-dessus de tes épaules.",
-      };
-    } finally {
-      landmarker.close();
-    }
-  }
-
+  const vision = await getVisionFileset();
   if (challengeId === "gesture") {
     const recognizer = await GestureRecognizer.createFromOptions(vision, {
       baseOptions: { modelAssetPath: MODELS.gesture },
@@ -152,18 +136,26 @@ async function analyzeImage(image: ImageBitmap, challengeId: ChallengeId, target
 }
 
 async function analyzeWithFallback(image: ImageBitmap, challengeId: ChallengeId, target: string): Promise<ChallengeResult> {
+  if (challengeId === "meme" || challengeId === "sticker") {
+    return {
+      challengeResult: "unanalyzed",
+      challengeDetail: "Défi imitation du mème WhatsApp, image sauvegardée sans analyse.",
+    };
+  }
+
   let timeoutId = 0;
   try {
     return await Promise.race([
       analyzeImage(image, challengeId, target),
       new Promise<never>((_, reject) => {
-        timeoutId = window.setTimeout(() => reject(new Error("Analyse trop lente.")), 10000);
+        timeoutId = window.setTimeout(() => reject(new Error("Analyse plus longue que 45 secondes.")), ANALYSIS_TIMEOUT_MS);
       }),
     ]);
-  } catch {
+  } catch (error) {
+    console.warn("MediaPipe n’a pas pu analyser cette image.", error);
     return {
       challengeResult: "unanalyzed",
-      challengeDetail: "Analyse indisponible ou trop lente. Image conservée sans résultat IA.",
+      challengeDetail: `Analyse indisponible, image sauvegardée sans résultat IA. ${error instanceof Error ? error.message : ""}`.trim(),
     };
   } finally {
     window.clearTimeout(timeoutId);
@@ -264,7 +256,7 @@ export function ChallengeCapture({
       setPreviewUrl(previewUrlRef.current);
       blobRef.current = blob;
       stopCamera();
-      setPhase("analyzing");
+      setPhase(challengeId === "meme" ? "uploading" : "analyzing");
       const image = await createImageBitmap(blob);
       const result = await analyzeWithFallback(image, challengeId, target);
       image.close();
@@ -326,6 +318,20 @@ export function ChallengeCapture({
       {phase === "idle" && (
         <div className="challenge-card">
           <p className="question-kicker">Défi photo · {duration} secondes</p>
+          {challengeId === "meme" && (
+            <div className="whatsapp-meme" aria-label="Mème WhatsApp à imiter">
+              <div className="whatsapp-meme-header">
+                <span aria-hidden="true">‹</span>
+                <div><strong>Le groupe des amis</strong><small>WhatsApp · 5 membres</small></div>
+                <span aria-hidden="true">⋮</span>
+              </div>
+              <div className="whatsapp-meme-chat">
+                <p className="whatsapp-bubble">J’arrive dans 5 minutes 😭<small>21:04 ✓✓</small></p>
+                <p className="whatsapp-bubble whatsapp-bubble-reply">Nous à 22h, toujours en train d’attendre… 👀<small>21:58</small></p>
+                <strong className="whatsapp-caption">IMITE LA RÉACTION DE CE MÈME</strong>
+              </div>
+            </div>
+          )}
           <h2>{instruction}</h2>
           {error && <p className="form-error" role="alert">{error}</p>}
           <div className="challenge-actions">
@@ -341,7 +347,13 @@ export function ChallengeCapture({
         </div>
       )}
       {phase === "capturing" && <div className="challenge-status">Capture de l’instant…</div>}
-      {phase === "analyzing" && <div className="challenge-status">Analyse de l’image…</div>}
+      {phase === "analyzing" && (
+        <div className="challenge-status">
+          {challengeId === "gesture"
+            ? "Préparation du modèle MediaPipe… le premier chargement peut prendre quelques secondes."
+            : "Analyse de l’image…"}
+        </div>
+      )}
       {phase === "uploading" && <div className="challenge-status">Envoi sécurisé de la photo…</div>}
       {phase === "upload-error" && (
         <div className="challenge-card challenge-error">

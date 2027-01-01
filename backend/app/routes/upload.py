@@ -48,7 +48,7 @@ async def upload_image(
     if consent != "true":
         raise HTTPException(status_code=403, detail="Consentement requis pour uploader")
 
-    if challengeId not in ("sticker", "gesture", "object"):
+    if challengeId not in ("meme", "sticker", "gesture", "object"):
         raise HTTPException(status_code=400, detail="challengeId invalide")
     if challengeResult not in ("success", "fail", "unanalyzed"):
         raise HTTPException(status_code=400, detail="challengeResult invalide")

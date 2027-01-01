@@ -1,11 +1,21 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./App.css";
 import { ChallengeCapture, type ChallengeId } from "./Challenges";
 import questionsData from "./data/questions.json";
 
 const API_URL = (
-  import.meta.env.VITE_API_URL 
+  import.meta.env.VITE_API_URL ||
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "")
 );
+const MUSIC_SRC = new URL(
+  "./assets/La Diktatur x Shapat - NKWENDEM (Clip officiel) - La Diktatur.mp3",
+  import.meta.url,
+).href;
+const MUSIC_START_SECONDS = 75;
+const MUSIC_TARGET_VOLUME = 0.42;
+const MUSIC_FADE_DURATION_MS = 3200;
 
 type JoinedInfo = {
   groupCode: string;
@@ -29,6 +39,35 @@ type PhotoChallenge = {
   target: string;
 };
 
+function createRandomQuestionQueue(): Question[] {
+  const levels = questionsData.Questions.level;
+  const easy = Object.entries(levels.facile).map(([key, item]) => ({
+    id: `facile_${key}`,
+    q: item.intitule,
+    options: item.proposition,
+    answer: item.answer,
+    level: "facile" as const,
+  }));
+  const medium = Object.entries(levels.medium)
+    .slice(0, 3)
+    .map(([key, item]) => ({
+      id: `medium_${key}`,
+      q: item.intitule,
+      options: item.proposition,
+      answer: item.answer,
+      level: "medium" as const,
+    }));
+  const queue = [...easy, ...medium];
+
+  for (let index = queue.length - 1; index > 0; index -= 1) {
+    const value = new Uint32Array(1);
+    crypto.getRandomValues(value);
+    const swapIndex = value[0] % (index + 1);
+    [queue[index], queue[swapIndex]] = [queue[swapIndex], queue[index]];
+  }
+  return queue;
+}
+
 function createPhotoChallenges(): PhotoChallenge[] {
   const gestures = [
     { target: "Victory", instruction: "Fais le signe de la victoire devant la caméra." },
@@ -46,8 +85,8 @@ function createPhotoChallenges(): PhotoChallenge[] {
   const color = colors[randomIndex(colors.length)];
   return [
     {
-      challengeId: "sticker",
-      instruction: "Lève les deux mains au-dessus de tes épaules et tiens la pose.",
+      challengeId: "meme",
+      instruction: "Imite le mème WhatsApp, puis tiens la pose pendant la capture.",
       duration: 5,
       target: "",
     },
@@ -186,7 +225,13 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
   );
 }
 
-function Home({ onJoined }: { onJoined: (info: JoinedInfo) => void }) {
+function Home({
+  onJoined,
+  onStart,
+}: {
+  onJoined: (info: JoinedInfo) => void;
+  onStart: () => void;
+}) {
   const [showForm, setShowForm] = useState(false);
 
   useEffect(() => {
@@ -203,7 +248,10 @@ function Home({ onJoined }: { onJoined: (info: JoinedInfo) => void }) {
       <section className="hero-story">
         <TypingTitle />
         <p className="hero-subtitle">Tu es sortie avec toute les refs de 2026 ? Vérifions!!</p>
-        <button className="start-btn" onClick={() => setShowForm(true)}>
+        <button className="start-btn" onClick={() => {
+          onStart();
+          setShowForm(true);
+        }}>
           <span>Commencer</span><span aria-hidden="true">↗</span>
         </button>
       </section>
@@ -251,28 +299,15 @@ function QuizQuestion({
   );
 }
 
-function Quiz({ joined, onFinish }: { joined: JoinedInfo; onFinish: (score: number) => void }) {
-  const queue = useMemo<Question[]>(() => {
-    const levels = questionsData.Questions.level;
-    const easy = Object.entries(levels.facile).map(([key, item]) => ({
-      id: `facile_${key}`,
-      q: item.intitule,
-      options: item.proposition,
-      answer: item.answer,
-      level: "facile" as const,
-    }));
-    const medium = Object.entries(levels.medium)
-      .slice(0, 3)
-      .map(([key, item]) => ({
-        id: `medium_${key}`,
-        q: item.intitule,
-        options: item.proposition,
-        answer: item.answer,
-        level: "medium" as const,
-      }));
-    return [...easy, ...medium];
-  }, []);
-
+function Quiz({
+  joined,
+  queue,
+  onFinish,
+}: {
+  joined: JoinedInfo;
+  queue: Question[];
+  onFinish: (score: number) => void;
+}) {
   const [current, setCurrent] = useState(0);
   const [score, setScore] = useState(0);
   const [feedback, setFeedback] = useState("");
@@ -481,26 +516,103 @@ function App() {
   const [screen, setScreen] = useState<"home" | "quiz" | "final">("home");
   const [joined, setJoined] = useState<JoinedInfo | null>(null);
   const [score, setScore] = useState(0);
+  const [questionQueue, setQuestionQueue] = useState<Question[]>([]);
+  const [musicStarted, setMusicStarted] = useState(false);
+  const [musicEnabled, setMusicEnabled] = useState(false);
+  const musicRef = useRef<HTMLAudioElement>(null);
+  const musicStartedRef = useRef(false);
+  const fadeIntervalRef = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (fadeIntervalRef.current !== null) window.clearInterval(fadeIntervalRef.current);
+  }, []);
+
+  function startMusic() {
+    const audio = musicRef.current;
+    if (!audio || musicStartedRef.current) return;
+    musicStartedRef.current = true;
+    setMusicStarted(true);
+    audio.volume = 0;
+
+    const beginAtRequestedPosition = () => {
+      audio.removeEventListener("loadedmetadata", beginAtRequestedPosition);
+      audio.currentTime = audio.duration > MUSIC_START_SECONDS
+        ? MUSIC_START_SECONDS
+        : 0;
+      const fadeStart = performance.now();
+      fadeIntervalRef.current = window.setInterval(() => {
+        const progress = Math.min(1, (performance.now() - fadeStart) / MUSIC_FADE_DURATION_MS);
+        audio.volume = MUSIC_TARGET_VOLUME * progress;
+        if (progress === 1 && fadeIntervalRef.current !== null) {
+          window.clearInterval(fadeIntervalRef.current);
+          fadeIntervalRef.current = null;
+        }
+      }, 80);
+      setMusicEnabled(true);
+    };
+
+    audio.addEventListener("loadedmetadata", beginAtRequestedPosition, { once: true });
+    void audio.play().catch(() => {
+      audio.removeEventListener("loadedmetadata", beginAtRequestedPosition);
+      musicStartedRef.current = false;
+      setMusicStarted(false);
+      setMusicEnabled(false);
+    });
+    if (audio.readyState >= HTMLMediaElement.HAVE_METADATA) beginAtRequestedPosition();
+  }
+
+  function toggleMusic() {
+    const audio = musicRef.current;
+    if (!audio || !musicStartedRef.current) return;
+    audio.muted = !audio.muted;
+    setMusicEnabled(!audio.muted);
+  }
 
   function restart() {
     setJoined(null);
     setScore(0);
+    setQuestionQueue([]);
     setScreen("home");
   }
 
+  let page = (
+    <Home
+      onStart={startMusic}
+      onJoined={info => {
+        setJoined(info);
+        setQuestionQueue(createRandomQuestionQueue());
+        setScreen("quiz");
+      }}
+    />
+  );
   if (screen === "quiz" && joined) {
-    return <Quiz joined={joined} onFinish={finalScore => {
-      setScore(finalScore);
-      setScreen("final");
-    }} />;
+    page = <Quiz
+      joined={joined}
+      queue={questionQueue}
+      onFinish={finalScore => {
+        setScore(finalScore);
+        setScreen("final");
+      }}
+    />;
+  } else if (screen === "final" && joined) {
+    page = <Final joined={joined} score={score} onRestart={restart} />;
   }
-  if (screen === "final" && joined) {
-    return <Final joined={joined} score={score} onRestart={restart} />;
-  }
-  return <Home onJoined={info => {
-    setJoined(info);
-    setScreen("quiz");
-  }} />;
+  return (
+    <div className="app-shell">
+      <audio ref={musicRef} src={MUSIC_SRC} preload="metadata" />
+      {page}
+      {musicStarted && (
+        <button
+          className="music-toggle"
+          type="button"
+          aria-label={musicEnabled ? "Couper la musique" : "Réactiver la musique"}
+          onClick={toggleMusic}
+        >
+          <span aria-hidden="true">♫</span> SON {musicEnabled ? "ACTIVÉ" : "COUPÉ"}
+        </button>
+      )}
+    </div>
+  );
 }
 
 export default App;
