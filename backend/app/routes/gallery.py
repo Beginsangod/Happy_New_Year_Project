@@ -8,7 +8,7 @@ from app.redis_client import redis
 
 
 router = APIRouter()
-BUCKET = "game-photos"
+BUCKET = "quiz"
 
 
 def get_supabase():
@@ -29,16 +29,17 @@ def get_gallery(code: str):
     images_raw = redis.lrange(f"group:{code}:images", 0, -1)
     reviews_raw = redis.lrange(f"group:{code}:reviews", 0, -1)
 
-    supabase = get_supabase()
     images = []
-    for raw in images_raw:
-        meta = json.loads(raw)
-        try:
-            signed = supabase.storage.from_(BUCKET).create_signed_url(meta["path"], 3600)
-            meta["url"] = signed.get("signedURL", "")
-        except Exception:
-            meta["url"] = ""
-        images.append(meta)
+    if images_raw:
+        supabase = get_supabase()
+        for raw in images_raw:
+            meta = json.loads(raw)
+            try:
+                signed = supabase.storage.from_(BUCKET).create_signed_url(meta["path"], 3600)
+                meta["url"] = signed.get("signedURL", "")
+            except Exception:
+                meta["url"] = ""
+            images.append(meta)
 
     images.sort(key=lambda item: item.get("createdAt", ""), reverse=True)
     reviews = [json.loads(raw) for raw in reviews_raw]

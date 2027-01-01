@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import "./App.css";
 import { ChallengeCapture, type ChallengeId } from "./Challenges";
+import { apiRequest } from "./api";
+import { Gallery, Leaderboard } from "./Community";
 import questionsData from "./data/questions.json";
 
-const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://127.0.0.1:8000"
-    : "")
-);
 const MUSIC_SRC = new URL(
   "./assets/La Diktatur x Shapat - NKWENDEM (Clip officiel) - La Diktatur.mp3",
   import.meta.url,
@@ -103,30 +99,6 @@ function createPhotoChallenges(): PhotoChallenge[] {
       target: color,
     },
   ];
-}
-
-async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
-  const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 10000);
-  let response: Response;
-  try {
-    response = await fetch(`${API_URL}${path}`, {
-      ...options,
-      signal: controller.signal,
-    });
-  } catch (caught) {
-    if (caught instanceof DOMException && caught.name === "AbortError") {
-      throw new Error("Le backend met trop longtemps à répondre.", { cause: caught });
-    }
-    throw new Error("Impossible de joindre le backend. Vérifie qu’il est lancé sur le port 8000.", { cause: caught });
-  } finally {
-    window.clearTimeout(timeout);
-  }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null);
-    throw new Error(body?.detail || "Une erreur est survenue");
-  }
-  return response.json();
 }
 
 function TypingTitle() {
@@ -429,13 +401,26 @@ function Quiz({
   );
 }
 
-function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number; onRestart: () => void }) {
+function Final({
+  joined,
+  score,
+  onRestart,
+  onGallery,
+  onLeaderboard,
+}: {
+  joined: JoinedInfo;
+  score: number;
+  onRestart: () => void;
+  onGallery: () => void;
+  onLeaderboard: () => void;
+}) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [shareLink, setShareLink] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [bonusAwarded, setBonusAwarded] = useState(false);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -453,6 +438,7 @@ function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number
         }),
       });
       setShareLink(result.shareLink);
+      setBonusAwarded(true);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Impossible d’enregistrer la question");
     } finally {
@@ -476,7 +462,7 @@ function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number
           <p className="edition-note">DERNIÈRE ÉPREUVE</p>
           <h1>Pose une question<br />à tes amis.</h1>
           <p>Ils ne connaissent peut-être pas ta réponse. C’est justement là que commence la vraie conversation.</p>
-          <div className="final-score"><span>TON SCORE</span><strong>{score}</strong></div>
+          <div className="final-score"><span>TON SCORE</span><strong>{score + (bonusAwarded ? 4 : 0)}</strong></div>
         </div>
         <div className="final-card">
           {!shareLink ? (
@@ -502,6 +488,10 @@ function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number
                 <input readOnly value={shareLink} aria-label="Lien de partage" />
                 <button type="button" onClick={copyLink}>{copied ? "Copié" : "Copier"}</button>
               </div>
+              <div className="final-navigation">
+                <button className="primary-btn" type="button" onClick={onGallery}>Voir la galerie</button>
+                <button className="outline-btn" type="button" onClick={onLeaderboard}>Voir le classement</button>
+              </div>
               <button className="text-btn" type="button" onClick={onRestart}>Revenir au début ↗</button>
             </div>
           )}
@@ -513,7 +503,7 @@ function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number
 }
 
 function App() {
-  const [screen, setScreen] = useState<"home" | "quiz" | "final">("home");
+  const [screen, setScreen] = useState<"home" | "quiz" | "final" | "gallery" | "leaderboard">("home");
   const [joined, setJoined] = useState<JoinedInfo | null>(null);
   const [score, setScore] = useState(0);
   const [questionQueue, setQuestionQueue] = useState<Question[]>([]);
@@ -595,7 +585,27 @@ function App() {
       }}
     />;
   } else if (screen === "final" && joined) {
-    page = <Final joined={joined} score={score} onRestart={restart} />;
+    page = <Final
+      joined={joined}
+      score={score}
+      onRestart={restart}
+      onGallery={() => setScreen("gallery")}
+      onLeaderboard={() => setScreen("leaderboard")}
+    />;
+  } else if (screen === "gallery" && joined) {
+    page = <Gallery
+      groupCode={joined.groupCode}
+      groupName={joined.groupName}
+      pseudo={joined.pseudo}
+      onLeaderboard={() => setScreen("leaderboard")}
+    />;
+  } else if (screen === "leaderboard" && joined) {
+    page = <Leaderboard
+      groupCode={joined.groupCode}
+      groupName={joined.groupName}
+      pseudo={joined.pseudo}
+      onGallery={() => setScreen("gallery")}
+    />;
   }
   return (
     <div className="app-shell">
