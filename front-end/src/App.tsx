@@ -5,7 +5,7 @@ import questionsData from "./data/questions.json";
 
 const API_URL = (
   import.meta.env.VITE_API_URL 
-).replace(/\/$/, "");
+);
 
 type JoinedInfo = {
   groupCode: string;
