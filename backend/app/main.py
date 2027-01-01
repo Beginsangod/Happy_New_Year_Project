@@ -12,6 +12,7 @@ from app.routes.final_question import router as final_question_router
 from app.routes.review import router as review_router
 from app.routes.gallery import router as gallery_router
 from app.routes.leaderboard import router as leaderboard_router
+from app.routes.resume import router as resume_router
 
 
 app = FastAPI(title="Happy New Year API")
@@ -49,3 +50,4 @@ app.include_router(final_question_router)
 app.include_router(review_router)
 app.include_router(gallery_router)
 app.include_router(leaderboard_router)
+app.include_router(resume_router)

@@ -4,6 +4,16 @@ export const API_URL = (
   (isLocalhost ? "http://127.0.0.1:8000" : "https://happy-new-year-project.onrender.com")
 ).replace(/\/$/, "");
 
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
 export async function apiRequest<T>(
   path: string,
   options?: RequestInit,
@@ -45,7 +55,10 @@ export async function apiRequest<T>(
     }
     if (!response.ok) {
       const body = await response.json().catch(() => null);
-      throw new Error(body?.detail || "Une erreur est survenue");
+      throw new ApiError(
+        typeof body?.detail === "string" ? body.detail : "Une erreur est survenue",
+        response.status,
+      );
     }
     return response.json();
   }

@@ -13,4 +13,4 @@ jobs:
         run: |
           curl -s -o /dev/null -w "%{http_code}" \
             --max-time 60 \
-            https://happy-new-year-project.onrender.com//api/health
+            https://happy-new-year-project.onrender.com/api/health
