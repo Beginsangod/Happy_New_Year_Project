@@ -1,0 +1,50 @@
+{
+    "Questions" : {
+        "level" : {
+            "facile" : {
+                "q1" : {
+                    "intitule" : "Quelle est la coiffure préféré des ministres ?",
+                    "proposition": ["Macabo", "Tapper Bangangté", "les Brésiliennes jusqu'aux Fesses", "Les Nattes Ministérielles"],
+                    "answer" : 3
+                },
+                "q2" : {
+                    "intitule" : "si je dis : Connexion...",
+                    "proposition": ["weer ça dérange trop", "c'est finis", "Moueh Moueh mOUEH", "Camtel ? mieux le feu de bois"],
+                    "answer" : 2
+                }
+            },
+            "medium" : {
+                "q1" : {
+                    "intitule" : "Le troue de Lea est comment ?",
+                    "proposition": ["Mais c'est une Dinguerie wesh", "rouge et profond", "c'est 50.000", "RedFlag"],
+                    "answer" : 1
+                },
+                "q2" : {
+                    "intitule" : "Une Fille qui porte les bouteilles à Gaz ",
+                    "proposition": ["c'est un bro", "c'est Dégeulasse", "On ne veut plus voir ça", "RedFlag"],
+                    "answer" : 3
+                },
+                "q3" : {
+                    "intitule" : "noir x jaune",
+                    "proposition": ["BOP Vs Claudio", "plantain prune", "les genoux d'une fille brune", "Outfit monstrueux"],
+                    "answer" : 0
+                },
+                "q4" : {
+                    "intitule" : "Il me faut une go comme ?",
+                    "proposition": ["Lea", "Loraine", "Ursula", "Maeva"],
+                    "answer" : 2
+                },
+                "q5" : {
+                    "intitule" : "Tout ça c'est ?",
+                    "proposition": ["l'Etat", "Tiakola", "Ursula", "Ndima"],
+                    "answer" : 1
+                },
+                "q6" : {
+                    "intitule" : "____ va tuer quelqu'un un jour.",
+                    "proposition": ["l'argent propre", "OG", "l'Etat", "Tiakola"],
+                    "answer" : 0
+                }
+            }
+        }
+    }
+}

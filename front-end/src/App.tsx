@@ -1,0 +1,509 @@
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import "./App.css";
+import { ChallengeCapture, type ChallengeId } from "./Challenges";
+import questionsData from "./data/questions.json";
+
+const API_URL = (
+  import.meta.env.VITE_API_URL ||
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+    ? "http://127.0.0.1:8000"
+    : "http://0.0.0.0:8000")
+).replace(/\/$/, "");
+
+type JoinedInfo = {
+  groupCode: string;
+  groupName: string;
+  pseudo: string;
+  consent: boolean;
+};
+
+type Question = {
+  id: string;
+  q: string;
+  options: string[];
+  answer: number;
+  level: "facile" | "medium";
+};
+
+type PhotoChallenge = {
+  challengeId: ChallengeId;
+  instruction: string;
+  duration: number;
+  target: string;
+};
+
+function createPhotoChallenges(): PhotoChallenge[] {
+  const gestures = [
+    { target: "Victory", instruction: "Fais le signe de la victoire devant la caméra." },
+    { target: "Thumb_Up", instruction: "Montre ton pouce levé à la caméra." },
+    { target: "Open_Palm", instruction: "Montre ta paume ouverte à la caméra." },
+    { target: "Closed_Fist", instruction: "Montre ton poing fermé à la caméra." },
+  ];
+  const colors = ["rouge", "bleu", "vert", "jaune"];
+  const randomIndex = (length: number) => {
+    const value = new Uint32Array(1);
+    crypto.getRandomValues(value);
+    return value[0] % length;
+  };
+  const gesture = gestures[randomIndex(gestures.length)];
+  const color = colors[randomIndex(colors.length)];
+  return [
+    {
+      challengeId: "sticker",
+      instruction: "Lève les deux mains au-dessus de tes épaules et tiens la pose.",
+      duration: 5,
+      target: "",
+    },
+    {
+      challengeId: "gesture",
+      instruction: gesture.instruction,
+      duration: 5,
+      target: gesture.target,
+    },
+    {
+      challengeId: "object",
+      instruction: `Montre un objet ${color} à la caméra.`,
+      duration: 6,
+      target: color,
+    },
+  ];
+}
+
+async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+  const controller = new AbortController();
+  const timeout = window.setTimeout(() => controller.abort(), 10000);
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      ...options,
+      signal: controller.signal,
+    });
+  } catch (caught) {
+    if (caught instanceof DOMException && caught.name === "AbortError") {
+      throw new Error("Le backend met trop longtemps à répondre.", { cause: caught });
+    }
+    throw new Error("Impossible de joindre le backend. Vérifie qu’il est lancé sur le port 8000.", { cause: caught });
+  } finally {
+    window.clearTimeout(timeout);
+  }
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.detail || "Une erreur est survenue");
+  }
+  return response.json();
+}
+
+function TypingTitle() {
+  const text = "HAPPY NEW YEAR 2027";
+  const [displayed, setDisplayed] = useState("");
+  useEffect(() => {
+    let index = 0;
+    const interval = window.setInterval(() => {
+      index += 1;
+      setDisplayed(text.slice(0, index));
+      if (index >= text.length) window.clearInterval(interval);
+    }, 62);
+    return () => window.clearInterval(interval);
+  }, []);
+  return (
+    <h1 className="typing-title" aria-label={text}>
+      {displayed}<span className="cursor" aria-hidden="true" />
+    </h1>
+  );
+}
+
+function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void; onClose: () => void }) {
+  const refCode = new URLSearchParams(window.location.search).get("ref")?.toUpperCase() || "";
+  const [mode, setMode] = useState<"create" | "join">(refCode ? "join" : "create");
+  const [pseudo, setPseudo] = useState("");
+  const [groupName, setGroupName] = useState("");
+  const [groupCode, setGroupCode] = useState(refCode);
+  const [consent, setConsent] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+
+  async function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const payload = mode === "create"
+        ? { pseudo, groupName, groupCode: null, consent }
+        : { pseudo, groupName: null, groupCode, consent };
+      const result = await apiRequest<{
+        groupCode: string;
+        groupName: string;
+      }>("/api/join", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      onJoined({
+        groupCode: result.groupCode,
+        groupName: result.groupName,
+        pseudo,
+        consent,
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Impossible de rejoindre le groupe");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <form className="join-form" onSubmit={onSubmit}>
+      <button className="modal-close" type="button" onClick={onClose} aria-label="Fermer">×</button>
+      <div className="join-heading">
+        <p>MEMORY CLUB / 2027</p>
+        <h2 id="join-title">Entre dans la soirée</h2>
+      </div>
+      <div className="mode-switch" aria-label="Mode du groupe">
+        <button type="button" className={mode === "create" ? "active" : ""} onClick={() => setMode("create")}>Créer un groupe</button>
+        <button type="button" className={mode === "join" ? "active" : ""} onClick={() => setMode("join")}>Rejoindre</button>
+      </div>
+      <label>
+        <span>Ton pseudo</span>
+        <input value={pseudo} onChange={event => setPseudo(event.target.value)} minLength={2} maxLength={20} required placeholder="Ex. Begin" />
+      </label>
+      {mode === "create" ? (
+        <label>
+          <span>Nom du groupe</span>
+          <input value={groupName} onChange={event => setGroupName(event.target.value)} minLength={2} maxLength={30} required placeholder="Les amis" />
+        </label>
+      ) : (
+        <label>
+          <span>Code du groupe</span>
+          <input value={groupCode} onChange={event => setGroupCode(event.target.value.toUpperCase())} minLength={6} maxLength={6} required placeholder="A3F9K2" />
+        </label>
+      )}
+      <label className="consent-label">
+        <input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} />
+        <span>J’accepte que mes photos soient collectées et affichées dans la galerie du groupe.</span>
+      </label>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <button className="primary-btn" type="submit" disabled={loading}>
+        {loading ? "Chargement..." : mode === "create" ? "Créer la soirée" : "Rejoindre la soirée"}
+      </button>
+    </form>
+  );
+}
+
+function Home({ onJoined }: { onJoined: (info: JoinedInfo) => void }) {
+  const [showForm, setShowForm] = useState(false);
+
+  useEffect(() => {
+    if (!showForm) return;
+    function closeOnEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") setShowForm(false);
+    }
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [showForm]);
+
+  return (
+    <main className={showForm ? "home-page modal-open" : "home-page"}>
+      <section className="hero-story">
+        <TypingTitle />
+        <p className="hero-subtitle">Tu es sortie avec toute les refs de 2026 ? Vérifions!!</p>
+        <button className="start-btn" onClick={() => setShowForm(true)}>
+          <span>Commencer</span><span aria-hidden="true">↗</span>
+        </button>
+      </section>
+      {showForm && (
+        <div className="join-modal-backdrop" role="presentation" onMouseDown={event => {
+          if (event.target === event.currentTarget) setShowForm(false);
+        }}>
+          <div className="join-modal" role="dialog" aria-modal="true" aria-labelledby="join-title">
+            <JoinForm onJoined={onJoined} onClose={() => setShowForm(false)} />
+          </div>
+        </div>
+      )}
+    </main>
+  );
+}
+
+function QuizQuestion({
+  question,
+  onAnswer,
+  disabled,
+}: {
+  question: Question;
+  onAnswer: (index: number) => void;
+  disabled: boolean;
+}) {
+  return (
+    <div className="quiz-question">
+      <p className="question-kicker">Choisis ta réponse</p>
+      <h2>{question.q}</h2>
+      <div className="options-grid">
+        {question.options.map((option, index) => (
+          <button
+            key={option}
+            type="button"
+            className="option-btn"
+            onClick={() => onAnswer(index)}
+            disabled={disabled}
+          >
+            <span>{String(index + 1).padStart(2, "0")}</span>
+            <strong>{option}</strong>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Quiz({ joined, onFinish }: { joined: JoinedInfo; onFinish: (score: number) => void }) {
+  const queue = useMemo<Question[]>(() => {
+    const levels = questionsData.Questions.level;
+    const easy = Object.entries(levels.facile).map(([key, item]) => ({
+      id: `facile_${key}`,
+      q: item.intitule,
+      options: item.proposition,
+      answer: item.answer,
+      level: "facile" as const,
+    }));
+    const medium = Object.entries(levels.medium)
+      .slice(0, 3)
+      .map(([key, item]) => ({
+        id: `medium_${key}`,
+        q: item.intitule,
+        options: item.proposition,
+        answer: item.answer,
+        level: "medium" as const,
+      }));
+    return [...easy, ...medium];
+  }, []);
+
+  const [current, setCurrent] = useState(0);
+  const [score, setScore] = useState(0);
+  const [feedback, setFeedback] = useState("");
+  const [disabled, setDisabled] = useState(false);
+  const [activeChallenge, setActiveChallenge] = useState<number | null>(null);
+  const [challenges, setChallenges] = useState<PhotoChallenge[]>([]);
+
+  function advanceChallenge() {
+    if (activeChallenge === null) return;
+    const finishedChallenge = activeChallenge;
+    setActiveChallenge(null);
+    if (finishedChallenge === challenges.length - 1) {
+      onFinish(score);
+    } else {
+      setCurrent(finishedChallenge === 0 ? 2 : 4);
+    }
+  }
+
+  async function answer(index: number) {
+    if (disabled) return;
+    if (challenges.length === 0) setChallenges(createPhotoChallenges());
+    setDisabled(true);
+    const question = queue[current];
+    try {
+      const result = await apiRequest<{
+        correct: boolean;
+        correctAnswer: number;
+        explanation: string;
+        score: number;
+      }>("/api/answers", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupCode: joined.groupCode,
+          pseudo: joined.pseudo,
+          questionId: question.id,
+          answer: index,
+          level: question.level,
+        }),
+      });
+      setScore(result.score);
+      setFeedback(result.correct
+        ? `Bonne réponse — ${result.explanation}`
+        : `Pas tout à fait — ${result.explanation}`);
+    } catch (caught) {
+      setFeedback(caught instanceof Error ? caught.message : "Réponse impossible");
+    }
+
+    window.setTimeout(() => {
+      setFeedback("");
+      setDisabled(false);
+      if (current === 1) {
+        setActiveChallenge(0);
+      } else if (current === 3) {
+        setActiveChallenge(1);
+      } else if (current === queue.length - 1) {
+        setActiveChallenge(2);
+      } else {
+        setCurrent(value => value + 1);
+      }
+    }, 2200);
+  }
+
+  if (activeChallenge !== null) {
+    const challenge = challenges[activeChallenge];
+    if (!challenge) return null;
+    return (
+      <main className="quiz-page">
+        <header className="story-nav">
+          <span>{joined.groupName}</span>
+          <span>DÉFI PHOTO · 0{activeChallenge + 1} / 03</span>
+        </header>
+        {joined.consent ? (
+          <ChallengeCapture
+            {...challenge}
+            groupCode={joined.groupCode}
+            pseudo={joined.pseudo}
+            onComplete={advanceChallenge}
+            onSkip={advanceChallenge}
+          />
+        ) : (
+          <section className="challenge-page">
+            <div className="challenge-card">
+              <p className="question-kicker">Défi photo passé</p>
+              <h2>Tu n’as pas consenti aux photos.</h2>
+              <p>Pas de photo enregistrée. La soirée continue !</p>
+              <button className="primary-btn" type="button" onClick={advanceChallenge}>Continuer</button>
+            </div>
+          </section>
+        )}
+        <footer className="story-footer"><span>02</span><span>DÉFI PHOTO</span></footer>
+      </main>
+    );
+  }
+
+  const question = queue[current];
+
+  return (
+    <main className="quiz-page">
+      <header className="story-nav">
+        <span>{joined.groupName}</span>
+        <span>{String(current + 1).padStart(2, "0")} / 05</span>
+      </header>
+      <section className="quiz-layout">
+        <aside className="quiz-aside">
+          <span>ÉPREUVE</span>
+          <strong>{String(current + 1).padStart(2, "0")}</strong>
+          <div className="progress-track">
+            <div style={{ width: `${((current + 1) / queue.length) * 100}%` }} />
+          </div>
+          <p>{joined.pseudo}</p>
+          <p className="score-mark">{score} pts</p>
+        </aside>
+        <QuizQuestion question={question} onAnswer={answer} disabled={disabled} />
+      </section>
+      {feedback && <div className="feedback" role="status">{feedback}</div>}
+      <footer className="story-footer"><span>02</span><span>QUIZ</span></footer>
+    </main>
+  );
+}
+
+function Final({ joined, score, onRestart }: { joined: JoinedInfo; score: number; onRestart: () => void }) {
+  const [question, setQuestion] = useState("");
+  const [answer, setAnswer] = useState("");
+  const [shareLink, setShareLink] = useState("");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    setLoading(true);
+    setError("");
+    try {
+      const result = await apiRequest<{ shareLink: string }>("/api/final-question", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          groupCode: joined.groupCode,
+          pseudo: joined.pseudo,
+          question,
+          answer,
+        }),
+      });
+      setShareLink(result.shareLink);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Impossible d’enregistrer la question");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function copyLink() {
+    await navigator.clipboard.writeText(shareLink);
+    setCopied(true);
+  }
+
+  return (
+    <main className="final-page">
+      <header className="story-nav">
+        <span>{joined.groupName}</span>
+        <span>FINALE</span>
+      </header>
+      <section className="final-layout">
+        <div className="final-copy">
+          <p className="edition-note">DERNIÈRE ÉPREUVE</p>
+          <h1>Pose une question<br />à tes amis.</h1>
+          <p>Ils ne connaissent peut-être pas ta réponse. C’est justement là que commence la vraie conversation.</p>
+          <div className="final-score"><span>TON SCORE</span><strong>{score}</strong></div>
+        </div>
+        <div className="final-card">
+          {!shareLink ? (
+            <form onSubmit={submit}>
+              <label>
+                <span>Ta question</span>
+                <textarea value={question} onChange={event => setQuestion(event.target.value)} minLength={10} maxLength={200} required placeholder="Quel est mon langage préféré ?" />
+              </label>
+              <label>
+                <span>Ta réponse <em>facultative</em></span>
+                <input value={answer} onChange={event => setAnswer(event.target.value)} maxLength={200} placeholder="Python" />
+              </label>
+              {error && <p className="form-error" role="alert">{error}</p>}
+              <button className="primary-btn" type="submit" disabled={loading}>
+                {loading ? "Enregistrement..." : "Créer le lien de partage"}
+              </button>
+            </form>
+          ) : (
+            <div className="share-result">
+              <p className="edition-note">LIEN PRÊT</p>
+              <h2>Ta question est en ligne.</h2>
+              <div className="share-box">
+                <input readOnly value={shareLink} aria-label="Lien de partage" />
+                <button type="button" onClick={copyLink}>{copied ? "Copié" : "Copier"}</button>
+              </div>
+              <button className="text-btn" type="button" onClick={onRestart}>Revenir au début ↗</button>
+            </div>
+          )}
+        </div>
+      </section>
+      <footer className="story-footer"><span>03</span><span>MÉMOIRE</span></footer>
+    </main>
+  );
+}
+
+function App() {
+  const [screen, setScreen] = useState<"home" | "quiz" | "final">("home");
+  const [joined, setJoined] = useState<JoinedInfo | null>(null);
+  const [score, setScore] = useState(0);
+
+  function restart() {
+    setJoined(null);
+    setScore(0);
+    setScreen("home");
+  }
+
+  if (screen === "quiz" && joined) {
+    return <Quiz joined={joined} onFinish={finalScore => {
+      setScore(finalScore);
+      setScreen("final");
+    }} />;
+  }
+  if (screen === "final" && joined) {
+    return <Final joined={joined} score={score} onRestart={restart} />;
+  }
+  return <Home onJoined={info => {
+    setJoined(info);
+    setScreen("quiz");
+  }} />;
+}
+
+export default App;
