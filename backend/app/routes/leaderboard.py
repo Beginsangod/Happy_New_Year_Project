@@ -9,17 +9,20 @@ router = APIRouter()
 @router.get("/api/leaderboard")
 def get_leaderboard(code: str):
     code = code.upper()
-    if redis.exists(f"group:{code}") == 0:
-        raise HTTPException(status_code=404, detail="Groupe introuvable")
-
-    group = redis.hgetall(f"group:{code}")
-    scores_raw = redis.zrange(
-        f"group:{code}:scores",
+    group_key = f"group:{code}"
+    pipeline = redis.pipeline()
+    pipeline.exists(group_key)
+    pipeline.hgetall(group_key)
+    pipeline.zrange(
+        f"{group_key}:scores",
         0,
         -1,
         withscores=True,
         rev=True,
     )
+    exists, group, scores_raw = pipeline.exec()
+    if exists == 0:
+        raise HTTPException(status_code=404, detail="Groupe introuvable")
 
     leaderboard = []
     for rank, (pseudo, score) in enumerate(scores_raw, start=1):

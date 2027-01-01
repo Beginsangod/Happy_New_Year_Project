@@ -1,13 +1,16 @@
-const API_URL = (
+const isLocalhost = window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1";
+export const API_URL = (
   import.meta.env.VITE_API_URL ||
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://127.0.0.1:8000"
-    : "")
+  (isLocalhost ? "http://127.0.0.1:8000" : "https://happy-new-year-project.onrender.com")
 ).replace(/\/$/, "");
 
-export async function apiRequest<T>(path: string, options?: RequestInit): Promise<T> {
+export async function apiRequest<T>(
+  path: string,
+  options?: RequestInit,
+  timeoutMs = 15000,
+): Promise<T> {
   const controller = new AbortController();
-  const timeout = window.setTimeout(() => controller.abort(), 10000);
+  const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
   let response: Response;
   try {
     response = await fetch(`${API_URL}${path}`, {

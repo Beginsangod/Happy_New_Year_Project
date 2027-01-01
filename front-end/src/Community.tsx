@@ -30,6 +30,7 @@ type GalleryData = {
   images: GalleryImage[];
   reviews: ReviewEntry[];
   friendQuestion: { author: string; question: string } | null;
+  friendQuestions?: { questionId: string; author: string; question: string }[];
 };
 
 type RankingEntry = {
@@ -292,12 +293,17 @@ export function Gallery({
           </div>
         ) : !error && gallery && (
           <>
-            {gallery.friendQuestion && (
-              <aside className="friend-question">
-                <p className="question-kicker">QUESTION BONUS · {gallery.friendQuestion.author}</p>
-                <h2>{gallery.friendQuestion.question}</h2>
+            {(gallery.friendQuestions?.length
+              ? gallery.friendQuestions
+              : gallery.friendQuestion
+                ? [{ questionId: "legacy", ...gallery.friendQuestion }]
+                : []
+            ).map(question => (
+              <aside className="friend-question" key={question.questionId}>
+                <p className="question-kicker">QUESTION BONUS · {question.author}</p>
+                <h2>{question.question}</h2>
               </aside>
-            )}
+            ))}
             {gallery.images.length === 0 ? (
               <div className="gallery-empty">
                 <span aria-hidden="true">✦</span>

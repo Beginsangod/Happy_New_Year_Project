@@ -4,16 +4,16 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.group_questions import normalize_group_questions
 from app.redis_client import redis
+
 
 router = APIRouter()
 
-# Chargement de questions.json une seule fois au démarrage
 QUESTIONS_PATH = Path(__file__).parent.parent / "data" / "questions.json"
-with open(QUESTIONS_PATH, encoding="utf-8") as f:
-    QUESTIONS_DATA = json.load(f)
+with open(QUESTIONS_PATH, encoding="utf-8") as questions_file:
+    QUESTIONS_DATA = json.load(questions_file)
 
-# Index {question_id: question_obj}
 QUESTIONS_INDEX = {}
 for level_name, questions in QUESTIONS_DATA["Questions"]["level"].items():
     for question_key, question in questions.items():
@@ -26,81 +26,123 @@ for level_name, questions in QUESTIONS_DATA["Questions"]["level"].items():
         }
         QUESTIONS_INDEX[question_key] = QUESTIONS_INDEX[question_id]
 
+
 class AnswerRequest(BaseModel):
     groupCode: str = Field(..., min_length=6, max_length=6)
     pseudo: str = Field(..., min_length=2, max_length=20)
     questionId: str
-    answer: int = Field(..., ge=0, le=3)
+    answer: int | None = Field(None, ge=0, le=3)
+    answerText: str | None = Field(None, max_length=200)
     level: str
 
+
 class AnswerResponse(BaseModel):
-    correct: bool
-    correctAnswer: int
+    correct: bool | None
+    correctAnswer: int | str
     explanation: str
     score: int
+
+
+def decode_value(value):
+    return value.decode() if isinstance(value, bytes) else value
+
 
 @router.post("/api/answers", response_model=AnswerResponse)
 def submit_answer(payload: AnswerRequest):
     code = payload.groupCode.upper()
+    question_id = payload.questionId
+    is_group_question = question_id.startswith("group_")
+    group_key = f"group:{code}"
+    answers_key = f"{group_key}:answers:{payload.pseudo}"
+    scores_key = f"{group_key}:scores"
 
-    # 1. Vérifier que le groupe existe
-    if redis.exists(f"group:{code}") == 0:
+    pipeline = redis.pipeline()
+    pipeline.exists(group_key)
+    pipeline.hget(group_key, "members")
+    pipeline.hget(answers_key, question_id)
+    pipeline.zscore(scores_key, payload.pseudo)
+    if is_group_question:
+        pipeline.lrange(f"{group_key}:friendQuestions", 0, -1)
+        pipeline.hgetall(f"{group_key}:friendQuestion")
+    results = pipeline.exec()
+
+    if results[0] == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
 
-    # 2. Vérifier que la question existe
-    question_id = payload.questionId
-    if "_" not in question_id:
-        level_prefix = "facile" if payload.level.lower() == "facile" else "medium"
-        question_id = f"{level_prefix}_{question_id}"
-    question = QUESTIONS_INDEX.get(question_id)
-    if not question:
-        raise HTTPException(status_code=404, detail="Question introuvable")
-
-    # 3. Vérifier que le pseudo est membre du groupe
-    members_raw = redis.hget(f"group:{code}", "members") or ""
-    if isinstance(members_raw, bytes):
-        members_raw = members_raw.decode()
-    members = [m for m in members_raw.split(",") if m]
+    members_raw = decode_value(results[1]) or ""
+    members = [member for member in members_raw.split(",") if member]
     if payload.pseudo not in members:
         raise HTTPException(status_code=403, detail="Pseudo non membre du groupe")
 
-    # 4. Vérifier si déjà répondu (une seule tentative)
-    answers_key = f"group:{code}:answers:{payload.pseudo}"
-    existing = redis.hget(answers_key, question_id)
+    if is_group_question:
+        group_questions = normalize_group_questions(results[4], results[5])
+        question = next(
+            (
+                item for item in group_questions
+                if f"group_{item['questionId']}" == question_id
+            ),
+            None,
+        )
+        if question is None:
+            raise HTTPException(status_code=404, detail="Question introuvable")
+        expected_answer = question["answer"].strip()
+        submitted_answer = (payload.answerText or "").strip()
+        correct = (
+            submitted_answer.casefold() == expected_answer.casefold()
+            if expected_answer
+            else None
+        )
+        correct_answer: int | str = expected_answer
+        explanation = (
+            f"Réponse attendue : {expected_answer}"
+            if expected_answer
+            else "Cette question n’a pas de réponse attendue."
+        )
+        stored_answer = submitted_answer
+    else:
+        normalized_id = question_id
+        if "_" not in normalized_id:
+            level_prefix = "facile" if payload.level.lower() == "facile" else "medium"
+            normalized_id = f"{level_prefix}_{normalized_id}"
+        question = QUESTIONS_INDEX.get(normalized_id)
+        if question is None:
+            raise HTTPException(status_code=404, detail="Question introuvable")
+        if payload.answer is None:
+            raise HTTPException(status_code=422, detail="Une réponse est requise")
+        correct = payload.answer == question["answer"]
+        correct_answer = question["answer"]
+        explanation = question.get(
+            "explanation",
+            question["proposition"][question["answer"]],
+        )
+        stored_answer = str(payload.answer)
+
+    existing = decode_value(results[2])
+    current_score = int(float(results[3] or 0))
     if existing is not None:
-        # Déjà répondu : on renvoie la réponse précédente sans recalculer
-        if isinstance(existing, bytes):
-            existing = existing.decode()
-        correct = int(existing) == question["answer"]
-        score = int(redis.zscore(f"group:{code}:scores", payload.pseudo) or 0)
+        if is_group_question and expected_answer:
+            correct = str(existing).strip().casefold() == expected_answer.casefold()
+        elif not is_group_question:
+            correct = int(existing) == correct_answer
         return AnswerResponse(
             correct=correct,
-            correctAnswer=question["answer"],
-            explanation=question.get("explanation", question["proposition"][question["answer"]]),
-            score=score,
+            correctAnswer=correct_answer,
+            explanation=explanation,
+            score=current_score,
         )
 
-    # 5. Calculer la réponse
-    correct = payload.answer == question["answer"]
-
-    # 6. Enregistrer la réponse
-    redis.hset(answers_key, question_id, str(payload.answer))
-
-    # 7. Mettre à jour le score (ZSET)
-    scores_key = f"group:{code}:scores"
+    write_pipeline = redis.pipeline()
+    write_pipeline.hset(answers_key, question_id, stored_answer)
     if correct:
-        redis.zincrby(scores_key, 1, payload.pseudo)
-    else:
-        # S'assurer que le pseudo existe dans le ZSET même avec 0
-        if redis.zscore(scores_key, payload.pseudo) is None:
-            redis.zadd(scores_key, {payload.pseudo: 0})
-
-    # 8. Récupérer le score actuel
-    score = int(redis.zscore(scores_key, payload.pseudo) or 0)
+        write_pipeline.zincrby(scores_key, 1, payload.pseudo)
+    elif results[3] is None:
+        write_pipeline.zadd(scores_key, {payload.pseudo: 0})
+    write_results = write_pipeline.exec()
+    score = int(float(write_results[1])) if correct else current_score
 
     return AnswerResponse(
         correct=correct,
-        correctAnswer=question["answer"],
-        explanation=question.get("explanation", question["proposition"][question["answer"]]),
+        correctAnswer=correct_answer,
+        explanation=explanation,
         score=score,
     )

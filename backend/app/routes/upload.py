@@ -2,10 +2,11 @@ import json
 import os
 import uuid
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
-from supabase import create_client
+from supabase import ClientOptions, create_client
 
 from app.redis_client import redis
 
@@ -14,12 +15,13 @@ router = APIRouter()
 BUCKET = "quiz"
 
 
+@lru_cache(maxsize=1)
 def get_supabase():
     url = os.getenv("SUPABASE_URL")
     key = os.getenv("SUPABASE_SERVICE_KEY")
     if not url or not key:
         raise HTTPException(status_code=500, detail="Configuration Supabase manquante")
-    return create_client(url, key)
+    return create_client(url, key, options=ClientOptions(storage_client_timeout=10))
 
 
 class UploadResponse(BaseModel):
@@ -30,7 +32,7 @@ class UploadResponse(BaseModel):
 
 
 @router.post("/api/upload", response_model=UploadResponse)
-async def upload_image(
+def upload_image(
     file: UploadFile = File(...),
     groupCode: str = Form(...),
     pseudo: str = Form(...),
@@ -39,10 +41,14 @@ async def upload_image(
     challengeDetail: str = Form(""),
 ):
     code = groupCode.upper()
-    if redis.exists(f"group:{code}") == 0:
+    group_key = f"group:{code}"
+    pipeline = redis.pipeline()
+    pipeline.exists(group_key)
+    pipeline.hget(f"{group_key}:consent", pseudo)
+    exists, consent = pipeline.exec()
+    if exists == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
 
-    consent = redis.hget(f"group:{code}:consent", pseudo)
     if isinstance(consent, bytes):
         consent = consent.decode()
     if consent != "true":
@@ -55,7 +61,7 @@ async def upload_image(
     if file.content_type not in ("image/webp", "image/jpeg", "image/png"):
         raise HTTPException(status_code=400, detail="Type d'image non supporté")
 
-    content = await file.read()
+    content = file.file.read(500 * 1024 + 1)
     if len(content) > 500 * 1024:
         raise HTTPException(status_code=400, detail="Image trop lourde (max 500 Ko)")
 
@@ -87,7 +93,7 @@ async def upload_image(
         "challengeDetail": challengeDetail,
         "createdAt": created_at,
     }
-    redis.rpush(f"group:{code}:images", json.dumps(image_meta))
+    redis.rpush(f"{group_key}:images", json.dumps(image_meta))
 
     return UploadResponse(
         imageId=image_id,

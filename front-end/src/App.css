@@ -399,6 +399,36 @@
   letter-spacing: -0.055em;
 }
 
+.group-question-answer {
+  display: grid;
+  gap: 18px;
+  width: min(100%, 520px);
+}
+
+.group-question-answer label {
+  display: grid;
+  gap: 8px;
+  color: rgba(241, 237, 223, 0.74);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.group-question-answer input {
+  width: 100%;
+  min-height: 52px;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  background: rgba(241, 237, 223, 0.04);
+  color: var(--paper);
+  padding: 0 14px;
+}
+
+.group-question-answer input:focus {
+  border-color: var(--acid);
+  outline: none;
+}
+
 .options-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

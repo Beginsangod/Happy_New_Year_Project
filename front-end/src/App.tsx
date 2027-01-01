@@ -18,6 +18,13 @@ type JoinedInfo = {
   groupName: string;
   pseudo: string;
   consent: boolean;
+  groupQuestions: GroupQuestion[];
+};
+
+type GroupQuestion = {
+  questionId: string;
+  author: string;
+  question: string;
 };
 
 type Question = {
@@ -25,7 +32,8 @@ type Question = {
   q: string;
   options: string[];
   answer: number;
-  level: "facile" | "medium";
+  level: "facile" | "medium" | "group";
+  author?: string;
 };
 
 type PhotoChallenge = {
@@ -35,7 +43,7 @@ type PhotoChallenge = {
   target: string;
 };
 
-function createRandomQuestionQueue(): Question[] {
+function createRandomQuestionQueue(groupQuestions: GroupQuestion[]): Question[] {
   const levels = questionsData.Questions.level;
   const easy = Object.entries(levels.facile).map(([key, item]) => ({
     id: `facile_${key}`,
@@ -53,7 +61,15 @@ function createRandomQuestionQueue(): Question[] {
       answer: item.answer,
       level: "medium" as const,
     }));
-  const queue = [...easy, ...medium];
+  const custom = groupQuestions.map(item => ({
+    id: `group_${item.questionId}`,
+    q: item.question,
+    options: [],
+    answer: -1,
+    level: "group" as const,
+    author: item.author,
+  }));
+  const queue = [...easy, ...medium, ...custom];
 
   for (let index = queue.length - 1; index > 0; index -= 1) {
     const value = new Uint32Array(1);
@@ -141,6 +157,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
       const result = await apiRequest<{
         groupCode: string;
         groupName: string;
+        groupQuestions?: GroupQuestion[];
       }>("/api/join", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -151,6 +168,7 @@ function JoinForm({ onJoined, onClose }: { onJoined: (info: JoinedInfo) => void;
         groupName: result.groupName,
         pseudo,
         consent,
+        groupQuestions: result.groupQuestions || [],
       });
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Impossible de rejoindre le groupe");
@@ -246,27 +264,44 @@ function QuizQuestion({
   disabled,
 }: {
   question: Question;
-  onAnswer: (index: number) => void;
+  onAnswer: (answer: number | string) => void;
   disabled: boolean;
 }) {
   return (
     <div className="quiz-question">
-      <p className="question-kicker">Choisis ta réponse</p>
+      <p className="question-kicker">
+        {question.level === "group" ? `QUESTION DU GROUPE · ${question.author}` : "Choisis ta réponse"}
+      </p>
       <h2>{question.q}</h2>
-      <div className="options-grid">
-        {question.options.map((option, index) => (
-          <button
-            key={option}
-            type="button"
-            className="option-btn"
-            onClick={() => onAnswer(index)}
-            disabled={disabled}
-          >
-            <span>{String(index + 1).padStart(2, "0")}</span>
-            <strong>{option}</strong>
-          </button>
-        ))}
-      </div>
+      {question.level === "group" ? (
+        <form className="group-question-answer" onSubmit={event => {
+          event.preventDefault();
+          const form = event.currentTarget;
+          const answer = new FormData(form).get("answer")?.toString().trim() || "";
+          if (answer) onAnswer(answer);
+        }}>
+          <label>
+            <span>Ta réponse</span>
+            <input name="answer" maxLength={200} required disabled={disabled} placeholder="Écris ta réponse…" />
+          </label>
+          <button className="primary-btn" type="submit" disabled={disabled}>Valider ma réponse</button>
+        </form>
+      ) : (
+        <div className="options-grid">
+          {question.options.map((option, index) => (
+            <button
+              key={option}
+              type="button"
+              className="option-btn"
+              onClick={() => onAnswer(index)}
+              disabled={disabled}
+            >
+              <span>{String(index + 1).padStart(2, "0")}</span>
+              <strong>{option}</strong>
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -298,15 +333,17 @@ function Quiz({
     }
   }
 
-  async function answer(index: number) {
+  async function answer(answerValue: number | string) {
     if (disabled) return;
     if (challenges.length === 0) setChallenges(createPhotoChallenges());
     setDisabled(true);
+    setFeedback("");
     const question = queue[current];
+    let saved = false;
     try {
       const result = await apiRequest<{
-        correct: boolean;
-        correctAnswer: number;
+        correct: boolean | null;
+        correctAnswer: number | string;
         explanation: string;
         score: number;
       }>("/api/answers", {
@@ -316,19 +353,28 @@ function Quiz({
           groupCode: joined.groupCode,
           pseudo: joined.pseudo,
           questionId: question.id,
-          answer: index,
+          ...(question.level === "group"
+            ? { answerText: String(answerValue) }
+            : { answer: Number(answerValue) }),
           level: question.level,
         }),
       });
       setScore(result.score);
-      setFeedback(result.correct
-        ? `Bonne réponse — ${result.explanation}`
-        : `Pas tout à fait — ${result.explanation}`);
+      setFeedback(result.correct === null
+        ? `Réponse enregistrée — ${result.explanation}`
+        : result.correct
+          ? `Bonne réponse — ${result.explanation}`
+          : `Pas tout à fait — ${result.explanation}`);
+      saved = true;
     } catch (caught) {
       setFeedback(caught instanceof Error ? caught.message : "Réponse impossible");
     }
 
     window.setTimeout(() => {
+      if (!saved) {
+        setDisabled(false);
+        return;
+      }
       setFeedback("");
       setDisabled(false);
       if (current === 1) {
@@ -381,7 +427,7 @@ function Quiz({
     <main className="quiz-page">
       <header className="story-nav">
         <span>{joined.groupName}</span>
-        <span>{String(current + 1).padStart(2, "0")} / 05</span>
+        <span>{String(current + 1).padStart(2, "0")} / {String(queue.length).padStart(2, "0")}</span>
       </header>
       <section className="quiz-layout">
         <aside className="quiz-aside">
@@ -427,7 +473,7 @@ function Final({
     setLoading(true);
     setError("");
     try {
-      const result = await apiRequest<{ shareLink: string }>("/api/final-question", {
+      const result = await apiRequest<{ shareLink: string; points: number }>("/api/final-question", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -438,7 +484,7 @@ function Final({
         }),
       });
       setShareLink(result.shareLink);
-      setBonusAwarded(true);
+      setBonusAwarded(result.points > 0);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Impossible d’enregistrer la question");
     } finally {
@@ -570,7 +616,7 @@ function App() {
       onStart={startMusic}
       onJoined={info => {
         setJoined(info);
-        setQuestionQueue(createRandomQuestionQueue());
+        setQuestionQueue(createRandomQuestionQueue(info.groupQuestions));
         setScreen("quiz");
       }}
     />

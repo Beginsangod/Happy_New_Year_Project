@@ -1,4 +1,7 @@
-from fastapi import FastAPI
+import logging
+import os
+
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.redis_client import redis
@@ -12,27 +15,31 @@ from app.routes.leaderboard import router as leaderboard_router
 
 
 app = FastAPI(title="Happy New Year API")
+logger = logging.getLogger(__name__)
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-        # "http://localhost:5173",
-        # "http://127.0.0.1:5173",
-        # "http://localhost:4173",
-        # "http://127.0.0.1:4173",
-        # "http://192.168.56.1:5173/"
-        "https://happy-new-year-project-tau.vercel.app"
+        os.getenv("FRONTEND_URL", "https://happy-new-year-project-tau.vercel.app").rstrip("/"),
+        "https://happy-new-year-project-tau.vercel.app",
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:4173",
+        "http://127.0.0.1:4173",
     ],
-    # allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
 )
 
 
 @app.get("/api/health")
 def health():
-    redis.set("health", "ok")
-    return {"status": redis.get("health")}
+    try:
+        redis.ping()
+    except Exception as exc:
+        logger.exception("Redis health check failed")
+        raise HTTPException(status_code=503, detail="Redis indisponible") from exc
+    return {"status": "ok", "redis": "ok"}
 
 
 app.include_router(join_router)

@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 from typing import Optional
+from app.group_questions import normalize_group_questions
 from app.redis_client import redis
 
 router = APIRouter()
@@ -20,6 +21,7 @@ class JoinResponse(BaseModel):
     groupName: str
     members: list[str]
     isNewGroup: bool
+    groupQuestions: list[dict[str, str]]
 
 # ---------- Helpers ----------
 
@@ -38,10 +40,15 @@ def join_group(payload: JoinRequest):
     # 1. Cas : rejoindre un groupe existant
     if payload.groupCode:
         code = payload.groupCode.upper()
-        if not group_code_exists(code):
+        pipeline = redis.pipeline()
+        pipeline.exists(f"group:{code}")
+        pipeline.hgetall(f"group:{code}")
+        pipeline.lrange(f"group:{code}:friendQuestions", 0, -1)
+        pipeline.hgetall(f"group:{code}:friendQuestion")
+        exists, group, questions_raw, legacy_question_raw = pipeline.exec()
+        if exists == 0:
             raise HTTPException(status_code=404, detail="Groupe introuvable")
 
-        group = redis.hgetall(f"group:{code}")
         members_raw = group.get("members", "")
         if isinstance(members_raw, bytes):
             members_raw = members_raw.decode()
@@ -53,16 +60,20 @@ def join_group(payload: JoinRequest):
 
         # Ajouter le membre
         members.append(payload.pseudo)
-        redis.hset(f"group:{code}", "members", ",".join(members))
-
-        # Enregistrer le consentement
-        redis.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+        pipeline = redis.pipeline()
+        pipeline.hset(f"group:{code}", "members", ",".join(members))
+        pipeline.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+        pipeline.exec()
 
         return JoinResponse(
             groupCode=code,
             groupName=group.get("name", ""),
             members=members,
             isNewGroup=False,
+            groupQuestions=[
+                {key: value for key, value in question.items() if key != "answer"}
+                for question in normalize_group_questions(questions_raw, legacy_question_raw)
+            ],
         )
 
     # 2. Cas : créer un nouveau groupe
@@ -73,16 +84,19 @@ def join_group(payload: JoinRequest):
     while group_code_exists(code):
         code = generate_group_code()
 
-    redis.hset(f"group:{code}", values={
+    pipeline = redis.pipeline()
+    pipeline.hset(f"group:{code}", values={
         "name": payload.groupName,
         "createdAt": datetime.now(timezone.utc).isoformat(),
         "members": payload.pseudo,
     })
-    redis.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+    pipeline.hset(f"group:{code}:consent", payload.pseudo, "true" if payload.consent else "false")
+    pipeline.exec()
 
     return JoinResponse(
         groupCode=code,
         groupName=payload.groupName,
         members=[payload.pseudo],
         isNewGroup=True,
+        groupQuestions=[],
     )

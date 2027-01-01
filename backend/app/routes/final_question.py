@@ -1,3 +1,4 @@
+import json
 import os
 import uuid
 from datetime import datetime, timezone
@@ -5,6 +6,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.group_questions import load_group_questions
 from app.redis_client import redis
 
 
@@ -27,28 +29,37 @@ class FinalQuestionResponse(BaseModel):
 @router.post("/api/final-question", response_model=FinalQuestionResponse)
 def submit_final_question(payload: FinalQuestionRequest):
     code = payload.groupCode.upper()
-    if redis.exists(f"group:{code}") == 0:
+    group_key = f"group:{code}"
+    pipeline = redis.pipeline()
+    pipeline.exists(group_key)
+    pipeline.hget(group_key, "members")
+    exists, members_raw = pipeline.exec()
+    if exists == 0:
         raise HTTPException(status_code=404, detail="Groupe introuvable")
-
-    existing = redis.hget(f"group:{code}:friendQuestion", "question")
-    if isinstance(existing, bytes):
-        existing = existing.decode()
-    if existing:
-        raise HTTPException(status_code=409, detail="Question bonus déjà enregistrée")
+    if isinstance(members_raw, bytes):
+        members_raw = members_raw.decode()
+    if payload.pseudo not in (members_raw or "").split(","):
+        raise HTTPException(status_code=403, detail="Pseudo non membre du groupe")
 
     question_id = str(uuid.uuid4())
-    redis.hset(f"group:{code}:friendQuestion", values={
+    question = {
         "questionId": question_id,
         "author": payload.pseudo,
         "question": payload.question,
         "answer": payload.answer,
         "createdAt": datetime.now(timezone.utc).isoformat(),
-    })
-    redis.zincrby(f"group:{code}:scores", 4, payload.pseudo)
+    }
+    pipeline = redis.pipeline()
+    pipeline.rpush(f"group:{code}:friendQuestions", json.dumps(question))
+    pipeline.hsetnx(f"group:{code}:friendQuestionBonuses", payload.pseudo, "1")
+    points_result = pipeline.exec()
+    points = 4 if int(points_result[1]) == 1 else 0
+    if points:
+        redis.zincrby(f"group:{code}:scores", points, payload.pseudo)
 
     base_url = os.getenv("FRONTEND_URL", "https://happy-new-year-project-tau.vercel.app").rstrip("/")
     return FinalQuestionResponse(
         questionId=question_id,
         shareLink=f"{base_url}/?ref={code}",
-        points=4,
+        points=points,
     )

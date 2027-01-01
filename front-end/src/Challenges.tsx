@@ -4,13 +4,7 @@ import {
   GestureRecognizer,
   ObjectDetector,
 } from "@mediapipe/tasks-vision";
-
-const API_URL = (
-  import.meta.env.VITE_API_URL ||
-  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-    ? "http://127.0.0.1:8000"
-    : "")
-).replace(/\/$/, "");
+import { apiRequest } from "./api";
 const WASM_URL = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.5.0/wasm";
 const ANALYSIS_TIMEOUT_MS = 45000;
 const MODELS = {
@@ -280,15 +274,10 @@ export function ChallengeCapture({
     form.append("challengeResult", result.challengeResult);
     form.append("challengeDetail", result.challengeDetail);
     try {
-      const response = await fetch(`${API_URL}/api/upload`, {
+      await apiRequest<{ imageId: string; url: string }>("/api/upload", {
         method: "POST",
         body: form,
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.detail || "L’envoi de la photo a échoué.");
-      }
+      }, 30000);
       setPhase("done");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "L’envoi de la photo a échoué.");
